@@ -2,6 +2,67 @@
      PANTALLA DE VENTAS (mismo diseño que Mecánicos)
      1. Encabezado   2. Error   3. Nueva venta directa   4. Tabla   5. Gestionar venta
      ================================================================================ -->
+<ng-template #catalogo>
+  <div class="inventory-picker">
+    <label>
+      <span>Buscar productos de Inventario</span>
+      <input #buscarRepuesto type="search" placeholder="Nombre o código" [value]="busquedaInventario()"
+        (input)="busquedaInventario.set(buscarRepuesto.value)" [disabled]="procesando()" />
+    </label>
+    @if (cargandoInventario()) {
+      <p role="status">Cargando inventario…</p>
+    } @else if (errorInventario()) {
+      <p role="alert">{{ errorInventario() }}</p>
+    } @else {
+      <div class="inventory-results">
+        @for (repuesto of coincidenciasInventario(); track repuesto.id) {
+          <button type="button" [disabled]="procesando() || repuesto.precioUnitario === null || (cantidadesPorRepuesto().get(repuesto.id) ?? 0) >= repuesto.total"
+            (click)="agregarRepuesto(repuesto)">
+            <span>
+              <strong [title]="repuesto.nombre || repuesto.codigo">{{ repuesto.nombre || repuesto.codigo }}</strong>
+              @if (repuesto.nombre) { <small [title]="repuesto.codigo">{{ repuesto.codigo }}</small> }
+            </span>
+            <small>{{ repuesto.precioUnitario === null ? 'Sin precio' : (repuesto.precioUnitario | currency:'PEN':'S/ ':'1.2-2') }} · {{ repuesto.total }} en stock</small>
+          </button>
+        } @empty {
+          <p role="status">{{ busquedaInventario().trim() ? 'No se encontraron productos con esa búsqueda.' : 'No hay productos en Inventario.' }}</p>
+        }
+      </div>
+    }
+  </div>
+</ng-template>
+
+<ng-template #lineasEditables>
+  @if (productosEditables().length) {
+    <div class="product-columns" aria-hidden="true"><span>Producto</span><span>Cant.</span><span>Precio unitario</span><span></span></div>
+  }
+  <div class="product-list">
+    @for (producto of productosEditables(); track producto.id; let i = $index) {
+      <div class="product-editor">
+        @if (producto.productoId; as productoId) {
+          <span class="stock-line">
+            <strong>{{ producto.nombre }}</strong>
+            @if (inventarioPorId().get(productoId); as repuesto) {
+              <small [class.stock-insuficiente]="(cantidadesPorRepuesto().get(productoId) ?? 0) > repuesto.total">
+                {{ repuesto.codigo }} · {{ repuesto.total }} en stock
+              </small>
+            } @else if (!cargandoInventario() && !errorInventario()) {
+              <small class="stock-insuficiente">Producto no disponible en Inventario</small>
+            }
+          </span>
+        } @else {
+          <label><span class="sr-only">Producto {{ i + 1 }}</span><input [name]="'producto-' + producto.id" [ngModel]="producto.nombre" (ngModelChange)="actualizarProducto(producto.id, 'nombre', $event)" [disabled]="procesando()" /><small>Sin vínculo a Inventario</small></label>
+        }
+        <label><span class="sr-only">Cantidad del producto {{ i + 1 }}</span><input [name]="'cantidad-' + producto.id" type="number" min="1" step="1" [ngModel]="producto.cantidad" (ngModelChange)="actualizarProducto(producto.id, 'cantidad', $event)" [disabled]="procesando()" /></label>
+        <label><span class="sr-only">Precio unitario del producto {{ i + 1 }}</span><span class="money-input"><b>S/</b><input [name]="'precio-' + producto.id" type="number" min="0" step="0.01" [ngModel]="producto.precioUnitario" (ngModelChange)="actualizarProducto(producto.id, 'precioUnitario', $event)" [disabled]="procesando()" /></span></label>
+        <button type="button" [attr.aria-label]="'Quitar producto ' + (i + 1)" [disabled]="procesando()" (click)="quitarProducto(producto.id)">×</button>
+      </div>
+    } @empty {
+      <div class="no-products"><p>Aún no hay productos en la venta.</p></div>
+    }
+  </div>
+</ng-template>
+
 <section class="sales" aria-labelledby="sales-title">
 
   <!-- 1. ENCABEZADO -->
@@ -10,28 +71,62 @@
       <span class="eyebrow">CAJA Y COBROS</span>
       <h1 id="sales-title">Ventas<span>.</span></h1>
     </div>
-    <button class="button primary" type="button" (click)="creandoVenta.set(true)">
+    <button class="button primary" type="button" aria-haspopup="dialog" [disabled]="procesando()" (click)="abrirNuevaVenta()">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
       Nueva venta
     </button>
   </header>
 
   <!-- 2. ERROR (falta el cliente, no se pudo cobrar…) -->
-  @if (errorAccion()) {
+  @if (errorVentas()) {
+    <div class="notice failure" role="alert">{{ errorVentas() }}</div>
+  }
+  @if (errorAccion() && !ventaSeleccionada() && !creandoVenta()) {
     <div class="notice failure" role="alert">
       <span>{{ errorAccion() }}</span>
       <button type="button" aria-label="Cerrar error" (click)="errorAccion.set('')">×</button>
     </div>
   }
 
-  <!-- 3. NUEVA VENTA DIRECTA (sin orden de trabajo) -->
-  @if (creandoVenta()) {
-    <form class="direct-sale" (ngSubmit)="crearVentaDirecta()">
-      <div class="direct-sale-title"><strong>Nueva venta</strong></div>
-      <label><span>Cliente *</span><input name="cliente" autocomplete="name" [ngModel]="clienteNuevo()" (ngModelChange)="clienteNuevo.set($event)" placeholder="Escribe el nombre" /></label>
-      <div class="direct-actions"><button class="button secondary" type="button" (click)="creandoVenta.set(false)">Cancelar</button><button class="button primary" type="submit">Crear venta</button></div>
-    </form>
+  @if (seleccionadaId() && !cargandoVentas() && !errorVentas() && !ventaSeleccionada()) {
+    <div class="notice failure" role="alert">
+      <span>No se encontró la venta.</span>
+      <button type="button" aria-label="Cerrar aviso" (click)="cerrarDetalle()">×</button>
+    </div>
   }
+
+  <!-- 3. NUEVA VENTA DIRECTA (sin orden de trabajo) -->
+  <dialog #dialogoNuevaVenta class="direct-dialog" aria-labelledby="direct-dialog-title" (cancel)="cancelarNuevaVenta($event)">
+    <form class="direct-sale" (ngSubmit)="crearVentaDirecta()" [attr.aria-busy]="procesando()">
+      <header class="direct-header">
+        <h2 id="direct-dialog-title">Nueva venta</h2>
+        <button class="close-detail" type="button" aria-label="Cerrar nueva venta" [disabled]="procesando()" (click)="cancelarNuevaVenta()">×</button>
+      </header>
+      <div class="direct-body">
+        <label><span>Cliente *</span><input name="cliente" autocomplete="name" [ngModel]="clienteNuevo()" (ngModelChange)="clienteNuevo.set($event)" [disabled]="procesando()" placeholder="Nombre del cliente" /></label>
+        @if (creandoVenta()) {
+          <ng-container [ngTemplateOutlet]="catalogo" />
+          @if (productosNueva().length) {
+            <section class="direct-products" aria-label="Productos seleccionados">
+              <ng-container [ngTemplateOutlet]="lineasEditables" />
+            </section>
+          }
+        }
+        @if (creandoVenta() && errorAccion()) {
+          <p class="notice failure" role="alert">{{ errorAccion() }}</p>
+        }
+      </div>
+      <footer class="direct-footer">
+        @if (productosNueva().length) {
+          <div class="direct-total"><span>Total</span><strong>{{ totalNueva() | currency:'PEN':'S/ ':'1.2-2' }}</strong></div>
+        }
+        <div class="direct-actions">
+          <button class="button secondary" type="button" [disabled]="procesando()" (click)="cancelarNuevaVenta()">Cancelar</button>
+          <button class="button primary" type="submit" [disabled]="procesando() || !productosNueva().length">{{ procesando() ? 'Creando…' : 'Crear venta' }}</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
 
   <!-- 4. TABLA DE VENTAS -->
   <section class="registry" aria-labelledby="registry-title">
@@ -75,7 +170,13 @@
               <td data-label="Gestionar" class="actions"><button type="button" class="edit-button" title="Gestionar venta" [attr.aria-label]="'Gestionar ' + venta.folio" (click)="seleccionar(venta)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4-1 11-11a2 2 0 0 0-3-3L5 16l-1 4Zm11-13 3 3" /></svg></button></td>
             </tr>
           } @empty {
-            <tr class="empty-row"><td colspan="6"><strong>No se encontraron ventas</strong><span>{{ busqueda() ? 'Prueba con otra búsqueda.' : 'Envía una orden lista o crea una venta directa.' }}</span></td></tr>
+            <tr class="empty-row"><td colspan="6">
+              @if (cargandoVentas()) {
+                <strong role="status">Cargando ventas…</strong>
+              } @else if (!errorVentas()) {
+                <strong>No se encontraron ventas</strong><span>{{ busqueda() ? 'Prueba con otra búsqueda.' : 'Envía una orden lista o crea una venta directa.' }}</span>
+              }
+            </td></tr>
           }
         </tbody>
       </table>
@@ -96,14 +197,20 @@
 
   @if (seleccionadaId()) {
     @if (ventaSeleccionada(); as venta) {
-      <div class="detail-backdrop" (click)="seleccionadaId.set('')">
+      <div class="detail-backdrop" (click)="cerrarDetalle()">
       <section class="sale-detail" aria-labelledby="detail-title" (click)="$event.stopPropagation()">
         <header class="detail-header">
           <div><span>{{ venta.ordenId ? 'VENTA VINCULADA A ORDEN' : 'VENTA DIRECTA' }}</span><h2 id="detail-title">Gestionar venta</h2><p>{{ venta.folio }} · {{ venta.fecha | date:'dd/MM/yyyy HH:mm' }}</p></div>
-          <button class="close-detail" type="button" aria-label="Cerrar detalle" (click)="seleccionadaId.set('')">×</button>
+          <button class="close-detail" type="button" aria-label="Cerrar detalle" [disabled]="procesando()" (click)="cerrarDetalle()">×</button>
         </header>
 
         <div class="detail-body">
+        @if (errorAccion()) {
+          <div class="notice failure" role="alert">{{ errorAccion() }}</div>
+        }
+        @if (venta.folioAnterior) {
+          <p>Folio anterior {{ venta.folioAnterior }}</p>
+        }
         <section class="customer-card">
           <div><span>Cliente</span><strong>{{ ordenSeleccionada()?.cliente || venta.cliente }}</strong></div>
           <div><span>Motocicleta</span><strong>{{ ordenSeleccionada()?.moto || venta.moto || 'No registrada' }}</strong></div>
@@ -128,37 +235,39 @@
         }
 
         <section class="concept products-concept">
-          <header><div><h3>Productos</h3></div>@if (venta.estado === 'pendiente') { <button class="add-item" type="button" (click)="agregarProducto()"><span>+</span> Agregar producto</button> }</header>
-          @if (venta.estado === 'pendiente' && venta.productos.length) {
-            <div class="product-columns" aria-hidden="true"><span>Producto</span><span>Cant.</span><span>Precio unitario</span><span></span></div>
-          }
-          <div class="product-list">
-            @for (producto of venta.productos; track producto.id; let i = $index) {
-              @if (venta.estado === 'pendiente') {
-                <div class="product-editor">
-                  <label><span class="sr-only">Producto {{ i + 1 }}</span><input [name]="'producto-' + producto.id" [ngModel]="producto.nombre" (ngModelChange)="actualizarProducto(producto.id, 'nombre', $event)" placeholder="Ej. Casco" /></label>
-                  <label><span class="sr-only">Cantidad del producto {{ i + 1 }}</span><input [name]="'cantidad-' + producto.id" type="number" min="1" step="1" [ngModel]="producto.cantidad" (ngModelChange)="actualizarProducto(producto.id, 'cantidad', $event)" /></label>
-                  <label><span class="sr-only">Precio unitario del producto {{ i + 1 }}</span><span class="money-input"><b>S/</b><input [name]="'precio-' + producto.id" type="number" min="0" step="0.01" [ngModel]="producto.precioUnitario" (ngModelChange)="actualizarProducto(producto.id, 'precioUnitario', $event)" /></span></label>
-                  <button type="button" [attr.aria-label]="'Quitar producto ' + (i + 1)" (click)="quitarProducto(producto.id)">×</button>
-                </div>
-              } @else {
-                <div><span><strong>{{ producto.nombre }}</strong><small>{{ producto.cantidad }} × {{ producto.precioUnitario | currency:'PEN':'S/ ':'1.2-2' }}</small></span><strong>{{ subtotalProducto(producto.cantidad, producto.precioUnitario) | currency:'PEN':'S/ ':'1.2-2' }}</strong></div>
-              }
+          <header>
+            <h3>Productos</h3>
+            @if (venta.estado === 'pendiente') {
+              <button class="add-item" type="button" [disabled]="procesando()" [attr.aria-expanded]="mostrandoInventario()"
+                (click)="mostrandoInventario() ? mostrandoInventario.set(false) : abrirInventario()">
+                {{ mostrandoInventario() ? 'Cerrar catálogo' : '+ Agregar repuesto' }}
+              </button>
             }
-            @empty { <div class="no-products"><span>+</span><p>Aún no hay productos registrados.</p>@if (venta.estado === 'pendiente') { <button type="button" (click)="agregarProducto()">Agregar el primero</button> }</div> }
-          </div>
+          </header>
+          @if (venta.estado === 'pendiente' && mostrandoInventario()) {
+            <ng-container [ngTemplateOutlet]="catalogo" />
+          }
+          @if (venta.estado === 'pendiente') {
+            <ng-container [ngTemplateOutlet]="lineasEditables" />
+          } @else {
+            <div class="product-list">
+              @for (producto of venta.productos; track producto.id) {
+                <div><span><strong>{{ producto.nombre }}</strong><small>{{ producto.cantidad }} × {{ producto.precioUnitario | currency:'PEN':'S/ ':'1.2-2' }}</small></span><strong>{{ subtotalProducto(producto.cantidad, producto.precioUnitario) | currency:'PEN':'S/ ':'1.2-2' }}</strong></div>
+              } @empty { <div class="no-products"><p>Aún no hay productos registrados.</p></div> }
+            </div>
+          }
         </section>
         </div>
 
         <footer class="checkout" [class.paid-sale]="venta.estado === 'pagada'">
-          @if (venta.estado === 'pendiente') { <label><span>Forma de pago</span><select [ngModel]="metodoPago()" (ngModelChange)="metodoPago.set($event)"><option value="efectivo">Efectivo</option><option value="yape">Yape</option><option value="transferencia">Transferencia</option></select></label> }
-          <div><span>Total final</span><strong>{{ totalVenta(venta) | currency:'PEN':'S/ ':'1.2-2' }}</strong></div>
+          @if (venta.estado === 'pendiente') { <label><span>Forma de pago</span><select [disabled]="procesando()" [ngModel]="metodoPago()" (ngModelChange)="cambiarMetodo($event)"><option value="efectivo">Efectivo</option><option value="yape">Yape</option><option value="transferencia">Transferencia</option></select></label> }
+          <div><span>Total final</span><strong>{{ totalDetalle() | currency:'PEN':'S/ ':'1.2-2' }}</strong></div>
           <span class="checkout-actions">
             @if (venta.estado === 'pendiente') {
-              <button class="button primary" type="button" (click)="guardarCambios()">Guardar</button>
-              <button class="mark-paid" type="button" [disabled]="totalVenta(venta) <= 0 || !metodoPago()" (click)="marcarComoPagado()">Marcar como pagado</button>
+              <button class="button primary" type="button" [disabled]="procesando()" (click)="guardarCambios()">Guardar</button>
+              <button class="mark-paid" type="button" [disabled]="procesando() || totalDetalle() <= 0" (click)="marcarComoPagado()">Marcar como pagado</button>
             } @else {
-              <button class="modify-sale" type="button" (click)="modificarVenta()">Modificar</button>
+              <button class="modify-sale" type="button" [disabled]="procesando()" (click)="modificarVenta()">Modificar</button>
             }
           </span>
         </footer>

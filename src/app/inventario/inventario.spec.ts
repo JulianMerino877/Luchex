@@ -25,9 +25,9 @@ describe('Inventario', () => {
     mensajeError: (error: Error) => string;
   };
   const productos: Producto[] = [
-    { id: '1', codigo: 'FRE-001', nombre: 'Pastillas de freno', total: 12, creado: new Date('2026-09-18T12:00:00Z') },
-    { id: '2', codigo: 'BUJ-002', nombre: 'Bujía', total: 5, creado: null },
-    { id: '3', codigo: 'ABC-003', nombre: '', total: 0, creado: null },
+    { id: '1', codigo: 'FRE-001', nombre: 'Pastillas de freno', total: 12, precioUnitario: 42.5, creado: new Date('2026-09-18T12:00:00Z') },
+    { id: '2', codigo: 'BUJ-002', nombre: 'Bujía', total: 5, precioUnitario: 15, creado: null },
+    { id: '3', codigo: 'ABC-003', nombre: '', total: 0, precioUnitario: null, creado: null },
   ];
 
   beforeEach(async () => {
@@ -87,10 +87,11 @@ describe('Inventario', () => {
     fixture.detectChanges();
     expect(scanner.detener).toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('#product-code').value).toBe('QR-123/ABC');
+    input('#product-price', '15.50');
     fixture.nativeElement.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
     tick();
     fixture.detectChanges();
-    expect(servicio.agregar).toHaveBeenCalledOnceWith('QR-123/ABC', '', 1);
+    expect(servicio.agregar).toHaveBeenCalledOnceWith('QR-123/ABC', '', 1, 15.5);
     expect(fixture.nativeElement.querySelector('dialog').open).toBeFalse();
     expect(fixture.nativeElement.querySelector('.list-card .toast').textContent).toContain('QR-123/ABC');
     tick(3000);
@@ -100,6 +101,7 @@ describe('Inventario', () => {
 
   it('rechaza códigos vacíos, con solo espacios o demasiado largos', async () => {
     abrir();
+    input('#product-price', '15');
     for (const codigo of ['', '   ', 'x'.repeat(4097)]) {
       input('#product-code', codigo);
       await guardar();
@@ -113,6 +115,7 @@ describe('Inventario', () => {
     abrir();
     input('#product-code', 'FRE-001');
     input('#product-name', 'Freno');
+    input('#product-price', '42.5');
     await guardar();
     expect(fixture.nativeElement.querySelector('dialog').open).toBeTrue();
     expect(fixture.nativeElement.querySelector('#product-name').value).toBe('Freno');
@@ -136,10 +139,11 @@ describe('Inventario', () => {
     expect(fixture.nativeElement.querySelector('.entry-options')).toBeNull();
     input('#product-code', 'MANUAL-123');
     input('#product-total', '25');
+    input('#product-price', '25.25');
     expect(scanner.detener).toHaveBeenCalled();
     expect(fixture.debugElement.query(By.directive(ScannerDoble))).toBeNull();
     await guardar();
-    expect(servicio.agregar).toHaveBeenCalledOnceWith('MANUAL-123', '', 25);
+    expect(servicio.agregar).toHaveBeenCalledOnceWith('MANUAL-123', '', 25, 25.25);
   });
 
   it('permite volver a escanear conservando el nombre opcional', () => {
@@ -159,11 +163,13 @@ describe('Inventario', () => {
     (fixture.nativeElement.querySelector('[title="Editar producto"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('#product-code').value).toBe('FRE-001');
+    expect(fixture.nativeElement.querySelector('#product-price').value).toBe('42.5');
     expect(fixture.nativeElement.querySelector('app-qr-scanner')).toBeNull();
     input('#product-name', 'Pastillas delanteras');
     input('#product-total', '20');
+    input('#product-price', '48.75');
     await guardar();
-    expect(servicio.actualizar).toHaveBeenCalledOnceWith('1', 'FRE-001', 'Pastillas delanteras', 20);
+    expect(servicio.actualizar).toHaveBeenCalledOnceWith(productos[0], 'FRE-001', 'Pastillas delanteras', 20, 48.75);
   });
 
   it('elimina un producto y oculta su aviso flotante después de tres segundos', fakeAsync(() => {

@@ -51,12 +51,14 @@ service cloud.firestore {
         let datos = request.resource.data;
         return datos.keys().hasAll(['codigo', 'nombre', 'total', 'creado', 'creadoPor'])
           && datos.keys().hasOnly([
-            'codigo', 'nombre', 'total', 'creado', 'creadoPor', 'actualizado', 'actualizadoPor'
+            'codigo', 'nombre', 'total', 'precioCentimos', 'creado', 'creadoPor', 'actualizado', 'actualizadoPor'
           ])
           && datos.codigo is string && datos.codigo.size() > 0 && datos.codigo.size() <= 4096
           && datos.codigo.matches('[\\s\\S]*\\S[\\s\\S]*')
           && datos.nombre is string && datos.nombre.size() <= 120
           && datos.total is int && datos.total >= 0 && datos.total <= 999999
+          && (!('precioCentimos' in datos) || (datos.precioCentimos is int
+            && datos.precioCentimos >= 0 && datos.precioCentimos <= 99999999))
           && datos.creado is timestamp
           && datos.creadoPor is string && datos.creadoPor.size() > 0;
       }
@@ -79,6 +81,79 @@ service cloud.firestore {
       allow update: if request.auth != null && productoValido() && edicionValida()
         && request.resource.data.creado == resource.data.creado
         && request.resource.data.creadoPor == resource.data.creadoPor;
+    }
+
+    match /ventas/{ventaId} {
+      function ventaValida() {
+        let datos = request.resource.data;
+        return datos.keys().hasOnly([
+            'folio', 'ordenId', 'cliente', 'moto', 'productos', 'estado', 'metodoPago', 'fecha',
+            'pagadaEn', 'revision', 'cobro', 'origenLocalId', 'folioAnterior', 'creado',
+            'creadoPor', 'actualizado', 'actualizadoPor'
+          ])
+          && datos.folio == 'V-' + ventaId
+          && (datos.ordenId == null
+            || (datos.ordenId is string && ventaId == 'orden-' + datos.ordenId))
+          && datos.cliente is string && datos.cliente.size() > 0 && datos.cliente.size() <= 120
+          && datos.moto is string && datos.moto.size() <= 120
+          && datos.productos is list && datos.productos.size() <= 100
+          && datos.fecha is timestamp
+          && (datos.metodoPago == null || datos.metodoPago in ['efectivo', 'yape', 'transferencia']
+            || ('origenLocalId' in datos && datos.metodoPago == 'tarjeta'))
+          && datos.revision is int && datos.revision >= 0
+          && (datos.estado == 'pendiente' && datos.pagadaEn == null && datos.cobro == null
+            || datos.estado == 'pagada' && datos.metodoPago != null && datos.pagadaEn is timestamp
+              && cobroValido(datos))
+          && (datos.ordenId == null || ordenCoincide(datos));
+      }
+
+      function cobroValido(datos) {
+        return datos.cobro is map && datos.cobro.keys().hasOnly(['totalCentimos', 'orden'])
+          && datos.cobro.totalCentimos is int && datos.cobro.totalCentimos > 0
+          && (datos.ordenId != null || datos.cobro.orden == null);
+      }
+
+      function ordenCoincide(datos) {
+        let orden = getAfter(/databases/$(database)/documents/ordenes/$(datos.ordenId)).data;
+        return datos.estado == 'pendiente' && orden.estado != 'pagado'
+          || datos.estado == 'pagada' && orden.estado == 'pagado'
+            && datos.cobro.orden == {
+              'folio': orden.folio, 'cliente': orden.cliente, 'moto': orden.moto,
+              'servicios': orden.servicios, 'manoObra': orden.manoObra
+            };
+      }
+
+      function importacionValida(datos) {
+        return datos.origenLocalId is string && datos.origenLocalId.size() > 0
+          && datos.folioAnterior is string && datos.folioAnterior.size() <= 120
+          && (datos.ordenId != null || ventaId == 'local-' + datos.origenLocalId)
+          && (datos.estado != 'pagada' || datos.ordenId == null
+            || get(/databases/$(database)/documents/ordenes/$(datos.ordenId)).data.estado == 'pagado');
+      }
+
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && ventaValida()
+        && request.resource.data.revision == 0
+        && request.resource.data.creado == request.time
+        && request.resource.data.creadoPor == request.auth.uid
+        && !request.resource.data.keys().hasAny(['actualizado', 'actualizadoPor'])
+        && ('origenLocalId' in request.resource.data
+          ? importacionValida(request.resource.data)
+          : request.resource.data.estado == 'pendiente' && request.resource.data.fecha == request.time
+            && !('folioAnterior' in request.resource.data)
+            && (request.resource.data.ordenId == null
+              || getAfter(/databases/$(database)/documents/ordenes/$(request.resource.data.ordenId)).data.estado == 'listo'));
+      allow update: if request.auth != null && ventaValida()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'cliente', 'moto', 'productos', 'estado', 'metodoPago', 'pagadaEn', 'cobro',
+          'revision', 'actualizado', 'actualizadoPor'
+        ])
+        && request.resource.data.revision == resource.data.revision + 1
+        && request.resource.data.actualizado == request.time
+        && request.resource.data.actualizadoPor == request.auth.uid
+        && (request.resource.data.estado == 'pendiente'
+          || (resource.data.estado == 'pendiente' && request.resource.data.pagadaEn == request.time
+            && request.resource.data.metodoPago != 'tarjeta'));
     }
 
     // Órdenes compartidas por los usuarios autenticados del taller.
@@ -112,12 +187,30 @@ service cloud.firestore {
           && request.resource.data.actualizadoPor == request.auth.uid;
       }
 
+      function cambioDeCobroValido() {
+        let antes = resource.data.estado;
+        let despues = request.resource.data.estado;
+        let ventaId = 'orden-' + ordenId;
+        let rutaVenta = /databases/$(database)/documents/ventas/$(ventaId);
+        return (antes != 'pagado' && despues != 'pagado')
+          || (antes == 'pagado' && despues == 'pagado')
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'estado', 'actualizado', 'actualizadoPor'
+            ])
+            && (antes == 'listo' && despues == 'pagado'
+              && get(rutaVenta).data.estado == 'pendiente' && getAfter(rutaVenta).data.estado == 'pagada'
+              || antes == 'pagado' && despues == 'listo'
+              && get(rutaVenta).data.estado == 'pagada' && getAfter(rutaVenta).data.estado == 'pendiente'));
+      }
+
       allow read: if request.auth != null;
       allow create: if request.auth != null && ordenValida()
+        && request.resource.data.estado != 'pagado'
         && request.resource.data.creado == request.time
         && request.resource.data.creadoPor == request.auth.uid
         && !request.resource.data.keys().hasAny(['actualizado', 'actualizadoPor']);
       allow update: if request.auth != null && ordenValida() && edicionOrdenValida()
+        && cambioDeCobroValido()
         && request.resource.data.creado == resource.data.creado
         && request.resource.data.creadoPor == resource.data.creadoPor;
       allow delete: if false;

@@ -162,7 +162,7 @@
 
       <label class="field">
         <span>Estado</span>
-        <span class="input-wrap select-wrap"><span class="status-dot" [attr.data-current]="borrador().estado"></span><select name="estado" [disabled]="borrador().estado === 'pagado'" [ngModel]="borrador().estado" (ngModelChange)="actualizar('estado', $event)"><option value="pendiente">Pendiente</option><option value="proceso">En proceso</option><option value="listo">Listo</option><option value="pagado">Pagado</option></select></span>
+        <span class="input-wrap select-wrap"><span class="status-dot" [attr.data-current]="borrador().estado"></span><select name="estado" [disabled]="borrador().estado === 'pagado'" [ngModel]="borrador().estado" (ngModelChange)="actualizar('estado', $event)"><option value="pendiente">Pendiente</option><option value="proceso">En proceso</option><option value="listo">Listo</option></select></span>
       </label>
 
       <label class="field">

@@ -24,6 +24,8 @@ export interface OrdenTrabajo {
 export interface ProductoVenta {
   id: string;
   productoId?: string;
+  codigo?: string;
+  stockDescontado?: { segundos: number; nanosegundos: number };
   nombre: string;
   cantidad: number;
   precioUnitario: number;
@@ -37,20 +39,32 @@ export interface Venta {
   moto: string;
   productos: ProductoVenta[];
   estado: EstadoVenta;
-  metodoPago: MetodoPago | null;
+  metodoPago: MetodoPago | 'tarjeta' | null;
   fecha: string;
   pagadaEn: string | null;
+  revision: number;
+  cobro: DetalleCobro | null;
+  origenLocalId?: string;
+  folioAnterior?: string;
 }
 
-export function totalServicios(orden: OrdenTrabajo): number {
+export type OrdenCobrada = Pick<OrdenTrabajo, 'folio' | 'cliente' | 'moto' | 'servicios' | 'manoObra'>;
+export type VentaLocal = Omit<Venta, 'revision' | 'cobro' | 'origenLocalId' | 'folioAnterior'>;
+
+export interface DetalleCobro {
+  totalCentimos: number;
+  orden: OrdenCobrada | null;
+}
+
+export function totalServicios(orden: Pick<OrdenTrabajo, 'servicios'>): number {
   return orden.servicios.reduce((total, servicio) => total + numeroPositivo(servicio.precio), 0);
 }
 
-export function totalOrden(orden: OrdenTrabajo): number {
+export function totalOrden(orden: Pick<OrdenTrabajo, 'servicios' | 'manoObra'>): number {
   return totalServicios(orden) + numeroPositivo(orden.manoObra);
 }
 
-export function totalProductos(venta: Venta): number {
+export function totalProductos(venta: Pick<Venta, 'productos'>): number {
   return venta.productos.reduce((total, producto) =>
     total + numeroPositivo(producto.cantidad) * numeroPositivo(producto.precioUnitario), 0);
 }

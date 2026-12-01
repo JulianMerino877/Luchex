@@ -308,7 +308,7 @@ export class Ordenes {
 
   protected async enviarAVentas(orden: OrdenTrabajo): Promise<void> {
     try {
-      const venta = this.data.crearVentaDesdeOrden(orden.id);
+      const venta = await this.data.crearVentaDesdeOrden(orden.id);
       await this.router.navigate(['/panel/ventas'], { queryParams: { venta: venta.id } });
     } catch (error) {
       this.mostrarError(error instanceof Error ? error.message : 'No se pudo enviar la orden a Ventas.');

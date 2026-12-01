@@ -57,6 +57,7 @@ test('rechaza stock inválido, campos extras, códigos vacíos y autor falsifica
     { total: -1 }, { total: 1.5 }, { total: 1000000 }, { total: '10' },
     { codigo: '' }, { codigo: '   ' }, { codigo: 'x'.repeat(4097) },
     { nombre: 'x'.repeat(121) }, { creadoPor: 'otro' }, { extra: true },
+    { precioCentimos: -1 }, { precioCentimos: 12.5 }, { precioCentimos: 100000000 },
   ]) {
     await assertFails(setDoc(referencia(), { ...producto(), ...cambio }));
   }
@@ -121,4 +122,69 @@ test('preserva la autoría de la orden y no permite eliminarla', async () => {
     creadoPor: 'otro', actualizado: serverTimestamp(), actualizadoPor: 'operador',
   }));
   await assertFails(deleteDoc(referenciaOrden()));
+});
+
+const auditoria = () => ({ actualizado: serverTimestamp(), actualizadoPor: 'operador' });
+const venta = (id, ordenId = null) => ({
+  folio: 'V-' + id, ordenId, cliente: 'Ana', moto: ordenId ? 'Honda CB190' : '',
+  productos: [], estado: 'pendiente', metodoPago: null, fecha: serverTimestamp(),
+  pagadaEn: null, cobro: null, revision: 0, creado: serverTimestamp(), creadoPor: 'operador',
+});
+
+test('venta y orden cambian juntas al cobrar y al reabrir', async () => {
+  const ordenRef = referenciaOrden();
+  const datos = orden();
+  const ventaRef = doc(db, 'ventas', 'orden-orden-1');
+  await setDoc(ordenRef, { ...datos, estado: 'listo' });
+  await assertFails(setDoc(doc(db, 'ventas', 'duplicada'), venta('duplicada', 'orden-1')));
+  await assertSucceeds(setDoc(ventaRef, venta(ventaRef.id, 'orden-1')));
+  const { folio, cliente, moto, servicios, manoObra } = datos;
+  const cobro = {
+    ...auditoria(), revision: 1, estado: 'pagada', metodoPago: 'yape', pagadaEn: serverTimestamp(),
+    cobro: { totalCentimos: 10500, orden: { folio, cliente, moto, servicios, manoObra } },
+  };
+  await assertFails(updateDoc(ordenRef, { ...auditoria(), estado: 'pagado' }));
+  await assertFails(updateDoc(ventaRef, cobro));
+  assert.equal((await getDoc(ordenRef)).data().estado, 'listo');
+  assert.equal((await getDoc(ventaRef)).data().estado, 'pendiente');
+
+  await assertSucceeds(runTransaction(db, async transaccion => {
+    await transaccion.get(ventaRef);
+    await transaccion.get(ordenRef);
+    transaccion.update(ventaRef, cobro);
+    transaccion.update(ordenRef, { ...auditoria(), estado: 'pagado' });
+  }));
+  const otro = environment.authenticatedContext('otro').firestore();
+  const guardada = (await getDoc(doc(otro, 'ventas', ventaRef.id))).data();
+  assert.equal(guardada.cobro.totalCentimos, 10500);
+  assert.ok(guardada.pagadaEn instanceof Timestamp);
+  assert.equal((await getDoc(ordenRef)).data().estado, 'pagado');
+  await assertFails(updateDoc(ventaRef, { ...auditoria(), revision: 2, productos: [{ nombre: 'otro' }] }));
+
+  const pendiente = {
+    ...auditoria(), revision: 2, estado: 'pendiente', metodoPago: null, pagadaEn: null, cobro: null,
+  };
+  await assertFails(updateDoc(ventaRef, pendiente));
+  await assertSucceeds(runTransaction(db, async transaccion => {
+    transaccion.update(ventaRef, pendiente);
+    transaccion.update(ordenRef, { ...auditoria(), estado: 'listo' });
+  }));
+  assert.equal((await getDoc(ventaRef)).data().estado, 'pendiente');
+  assert.equal((await getDoc(ordenRef)).data().estado, 'listo');
+});
+
+test('importa una venta directa con su fecha y método originales', async () => {
+  const id = 'local-venta-1';
+  const ref = doc(db, 'ventas', id);
+  const fechaOriginal = Timestamp.fromDate(new Date('2026-10-01T10:00:00Z'));
+  await assertSucceeds(setDoc(ref, {
+    ...venta(id), origenLocalId: 'venta-1', folioAnterior: 'V-2026-001', fecha: fechaOriginal,
+    estado: 'pagada', metodoPago: 'tarjeta', pagadaEn: fechaOriginal,
+    cobro: { totalCentimos: 3500, orden: null },
+  }));
+  const datos = (await getDoc(ref)).data();
+  assert.equal(datos.metodoPago, 'tarjeta');
+  assert.ok(datos.pagadaEn.isEqual(fechaOriginal));
+  const anon = environment.unauthenticatedContext().firestore();
+  await assertFails(getDoc(doc(anon, 'ventas', id)));
 });
