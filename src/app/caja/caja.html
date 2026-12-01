@@ -121,11 +121,11 @@
               <tr>
                 <td data-label="Hora" class="date">{{ fila.hora | date:'HH:mm' }}</td>
                 <td data-label="Tipo"><span class="type" [attr.data-type]="fila.tipo">{{ fila.tipo === 'apertura' ? 'Apertura' : fila.tipo === 'venta' ? 'Venta' : fila.tipo === 'ingreso' ? 'Ingreso' : 'Salida' }}</span></td>
-                <td data-label="Concepto"><span class="concept"><strong>{{ fila.detalle }}</strong><small>{{ fila.concepto }}</small></span></td>
+                <td data-label="Concepto"><span class="concept"><strong>{{ fila.detalle }}</strong><small>{{ fila.concepto }}@if (fila.tipo === 'venta' || fila.movimiento?.origen) { <span class="auto">· Automático</span> }</small></span></td>
                 <td data-label="Pago"><span class="payment" [attr.data-method]="fila.metodo">{{ nombresMetodo[fila.metodo] }}</span></td>
                 <td data-label="Monto"><strong class="money" [class.negative]="fila.tipo === 'salida'">{{ fila.tipo === 'salida' ? '−' : '+' }} {{ fila.monto | currency:'PEN':'S/ ':'1.2-2' }}</strong></td>
                 <td data-label="Quitar">
-                  @if (fila.movimiento && caja.estado === 'abierta') {
+                  @if (fila.movimiento && !fila.movimiento.origen && caja.estado === 'abierta') {
                     <button type="button" class="delete-button" title="Quitar movimiento" [attr.aria-label]="'Quitar ' + fila.detalle" [disabled]="!!quitando()" (click)="quitarMovimiento(fila)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5" /></svg></button>
                   } @else {
                     <span class="muted">—</span>

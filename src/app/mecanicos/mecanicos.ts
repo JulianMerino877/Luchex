@@ -7,6 +7,9 @@
 import { CurrencyPipe } from '@angular/common';
 import { Component, computed, ElementRef, inject, OnDestroy, signal, ViewChild } from '@angular/core';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
+import { CajaService, ingresosDeVentas, resumirCaja } from '../caja/caja.service';
+import { TallerDataService } from '../taller/taller-data.service';
+import { MetodoPago } from '../taller/taller.models';
 import {
   CELULAR, esEspecialidadValida, esFechaValida, esNombreValido, filtrarMecanicos, formatearEspecialidad,
   formatearNombre, Mecanico, MecanicosService, soloDigitosCelular, soloLetras, soloLetrasYComas,
@@ -89,7 +92,11 @@ function pagoDespuesDeIngreso(grupo: AbstractControl): ValidationErrors | null {
 export class Mecanicos implements OnDestroy {
   /** La ventana emergente (<dialog>) del formulario. */
   @ViewChild('dialogo', { static: true }) private dialogo!: ElementRef<HTMLDialogElement>;
+  /** La ventanita para registrar un pago (monto editable y forma de pago). */
+  @ViewChild('dialogoPago', { static: true }) private dialogoPago!: ElementRef<HTMLDialogElement>;
   protected readonly servicio = inject(MecanicosService);
+  private readonly caja = inject(CajaService);
+  private readonly datosTaller = inject(TallerDataService);
 
   // -----------------------------------------------------------------------------------
   // Búsqueda y conteos
@@ -130,6 +137,23 @@ export class Mecanicos implements OnDestroy {
   // -----------------------------------------------------------------------------------
   // Estado de la pantalla
   // -----------------------------------------------------------------------------------
+  // -----------------------------------------------------------------------------------
+  // Pago conectado con Caja: el pago sale solo como "Pago a mecánico" en la caja abierta
+  // -----------------------------------------------------------------------------------
+  /** Caja abierta donde se descontará el pago (null = no hay caja abierta). */
+  protected readonly cajaAbierta = computed(() => this.caja.cajas().find(caja => caja.estado === 'abierta') ?? null);
+  /** Efectivo que hay en el cajón ahora (apertura + ventas en efectivo + ingresos − salidas). */
+  protected readonly efectivoEnCaja = computed(() => {
+    const caja = this.cajaAbierta();
+    if (!caja) return 0;
+    const ventas = ingresosDeVentas(this.datosTaller.ventas(), this.datosTaller.ordenes(), caja.fecha);
+    return resumirCaja(caja, ventas).efectivoEsperado;
+  });
+  protected readonly mecanicoAPagar = signal<Mecanico | null>(null);   // A quién se le paga
+  protected readonly montoAPagar = signal(0);                          // Editable: puede ser menos que el sueldo
+  protected readonly metodoPago = signal<MetodoPago>('efectivo');
+  protected readonly errorPago = signal('');                           // Error dentro de la ventanita
+
   protected readonly pagando = signal('');          // ID del mecánico cuyo pago se está guardando
   protected readonly cambiandoEstado = signal('');  // ID del mecánico que se está activando/desactivando
   protected readonly guardando = signal(false);     // true mientras se guarda el formulario
@@ -260,16 +284,63 @@ export class Mecanicos implements OnDestroy {
     return dias <= 0 ? 'Hoy' : `Atrasado ${dias} ${dias === 1 ? 'día' : 'días'}`;
   }
 
-  /** Botón "Registrar pago": la fecha de pago pasa al mes siguiente y la alerta desaparece. */
-  protected async registrarPago(mecanico: Mecanico): Promise<void> {
-    if (this.pagando()) return; // Evita doble clic
-    this.pagando.set(mecanico.id);
+  /** Botón "Registrar pago" de la alerta: abre la ventanita con el sueldo ya escrito (se puede cambiar). */
+  protected abrirPago(mecanico: Mecanico): void {
+    this.mecanicoAPagar.set(mecanico);
+    this.montoAPagar.set(mecanico.montoPago);
+    this.metodoPago.set('efectivo');
+    this.errorPago.set('');
     this.errorAccion.set('');
+    this.dialogoPago.nativeElement.showModal();
+  }
+
+  /** Cierra la ventanita de pago (no deja cerrarla mientras se guarda). */
+  protected cerrarPago(evento?: Event): void {
+    evento?.preventDefault();
+    if (this.pagando()) return;
+    this.dialogoPago.nativeElement.close();
+    this.mecanicoAPagar.set(null);
+  }
+
+  /** Lee el monto escrito en la ventanita (vacío o inválido = 0). */
+  protected cambiarMontoPago(texto: string): void {
+    const monto = Number(texto);
+    this.montoAPagar.set(Number.isFinite(monto) ? monto : 0);
+  }
+
+  /**
+   * Confirma el pago: la fecha de pago pasa al mes siguiente, la alerta desaparece y se
+   * registra la salida en la caja abierta (todo junto). Valida antes:
+   *   - que haya una caja abierta,
+   *   - que el monto sea mayor a 0 con máximo 2 decimales,
+   *   - que, si es en efectivo, haya suficiente dinero en el cajón.
+   */
+  protected async confirmarPago(): Promise<void> {
+    const mecanico = this.mecanicoAPagar();
+    const caja = this.cajaAbierta();
+    const monto = this.montoAPagar();
+    if (!mecanico || this.pagando()) return;
+    if (!caja) {
+      this.errorPago.set('La caja no está abierta. Ve al módulo Caja y ábrela para poder pagar.');
+      return;
+    }
+    if (!(monto > 0) || monto > 999999.99 || !tieneMaximoDosDecimales(monto)) {
+      this.errorPago.set('Ingresa un monto mayor a 0, con máximo 2 decimales.');
+      return;
+    }
+    if (this.metodoPago() === 'efectivo' && monto > this.efectivoEnCaja()) {
+      this.errorPago.set(`Solo hay S/ ${this.efectivoEnCaja().toFixed(2)} en efectivo en la caja.`);
+      return;
+    }
+    this.pagando.set(mecanico.id);
+    this.errorPago.set('');
     try {
-      const siguiente = await this.servicio.registrarPago(mecanico);
-      this.mostrarAviso(`Pago de ${mecanico.nombre} registrado. Próximo pago: ${formatearFecha(siguiente)}.`);
+      const siguiente = await this.servicio.registrarPago(mecanico, this.metodoPago(), caja.fecha, monto);
+      this.pagando.set('');
+      this.cerrarPago();
+      this.mostrarAviso(`Pago de ${mecanico.nombre} (S/ ${monto.toFixed(2)}) registrado en caja. Próximo pago: ${formatearFecha(siguiente)}.`);
     } catch (error) {
-      this.errorAccion.set(this.servicio.mensajeError(error));
+      this.errorPago.set(this.servicio.mensajeError(error));
     } finally {
       this.pagando.set('');
     }

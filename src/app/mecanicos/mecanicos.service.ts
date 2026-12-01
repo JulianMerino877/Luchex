@@ -11,9 +11,12 @@ import { Injectable, OnDestroy, signal } from '@angular/core';
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged } from 'firebase/auth';
 import {
-  addDoc, collection, doc, getFirestore, onSnapshot, orderBy, query, serverTimestamp, Timestamp, updateDoc,
+  addDoc, arrayUnion, collection, doc, getFirestore, onSnapshot, orderBy, query, runTransaction, serverTimestamp,
+  Timestamp, updateDoc,
 } from 'firebase/firestore';
 import { environment } from '../../enviroments/environment';
+import { CATEGORIA_PAGO_MECANICO, nuevoMovimiento } from '../caja/caja.service';
+import { MetodoPago } from '../taller/taller.models';
 
 /** Un mecánico tal como lo usa la aplicación. */
 export interface Mecanico {
@@ -260,16 +263,55 @@ export class MecanicosService implements OnDestroy {
     });
   }
 
-  /** Marca el pago del mes como hecho: la fecha de pago avanza un mes. Devuelve la nueva fecha. */
-  async registrarPago(mecanico: Mecanico): Promise<string> {
+  /**
+   * Paga el sueldo del mes y lo descuenta de la caja, TODO EN UNA SOLA OPERACIÓN:
+   *   1. La fecha de pago del mecánico avanza un mes (la alerta desaparece).
+   *   2. Se registra una salida automática "Pago a mecánico" en la caja abierta.
+   * Si algo falla (por ejemplo, la caja ya se cerró), no se guarda ninguna de las dos cosas.
+   *
+   * "monto" es lo que realmente se paga: puede ser distinto al sueldo (por ejemplo, menos
+   * por un adelanto o descuento). El sueldo guardado del mecánico NO cambia.
+   * Devuelve la nueva fecha de pago.
+   */
+  async registrarPago(mecanico: Mecanico, metodo: MetodoPago, fechaCaja: string, monto: number): Promise<string> {
     const usuario = this.auth.currentUser;
     if (!usuario) throw new Error('Inicia sesión para registrar pagos.');
     if (!esFechaValida(mecanico.fechaPago)) throw new Error('El mecánico no tiene una fecha de pago válida.');
+    if (!Number.isFinite(monto) || monto <= 0 || monto > 999999.99 || !tieneMaximoDosDecimales(monto)) {
+      throw new Error('El monto a pagar debe ser mayor a 0, con máximo 2 decimales.');
+    }
     const fechaPago = siguienteFechaPago(mecanico.fechaPago);
-    await updateDoc(doc(this.firestore, 'mecanicos', mecanico.id), {
-      fechaPago,
-      actualizado: serverTimestamp(),
-      actualizadoPor: usuario.uid,
+    const [anio, mes, dia] = mecanico.fechaPago.split('-');
+    // Si se paga distinto al sueldo, queda anotado en la descripción de la caja.
+    const nota = Math.abs(monto - mecanico.montoPago) < 0.005 ? '' : ` · sueldo S/ ${mecanico.montoPago.toFixed(2)}`;
+    const salida = nuevoMovimiento({
+      tipo: 'salida',
+      categoria: CATEGORIA_PAGO_MECANICO,
+      descripcion: `Sueldo de ${mecanico.nombre}`.slice(0, 70) + ` (${dia}/${mes}/${anio})${nota}`,
+      monto,
+      metodo,
+      origen: 'mecanicos',
+      referenciaId: mecanico.id,
+    });
+    const referenciaCaja = doc(this.firestore, 'cajas', fechaCaja);
+
+    await runTransaction(this.firestore, async transaccion => {
+      // La caja debe existir y seguir abierta en el momento exacto de pagar.
+      const caja = await transaccion.get(referenciaCaja);
+      if (!caja.exists() || caja.data()['estado'] !== 'abierta') {
+        throw new Error('La caja no está abierta. Abre la caja del día en el módulo Caja antes de pagar.');
+      }
+      transaccion.update(doc(this.firestore, 'mecanicos', mecanico.id), {
+        fechaPago,
+        ultimoPago: fechaCaja,   // Día en que se pagó (queda registrado en el mecánico)
+        actualizado: serverTimestamp(),
+        actualizadoPor: usuario.uid,
+      });
+      transaccion.update(referenciaCaja, {
+        movimientos: arrayUnion(salida),
+        actualizado: serverTimestamp(),
+        actualizadoPor: usuario.uid,
+      });
     });
     return fechaPago;
   }

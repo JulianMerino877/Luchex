@@ -38,8 +38,9 @@
             <strong>Toca pagar a {{ mecanico.nombre }}</strong>
             <span>{{ mecanico.montoPago | currency:'PEN':'S/ ':'1.2-2' }} · {{ atraso(mecanico.fechaPago) }} · Fecha de pago {{ formatearFecha(mecanico.fechaPago) }}</span>
           </div>
-          <!-- Al pagar, la fecha avanza un mes y esta alerta desaparece -->
-          <button class="pay-button" type="button" [attr.aria-label]="'Registrar pago de ' + mecanico.nombre" [disabled]="!!pagando()" (click)="registrarPago(mecanico)">
+          <!-- Abre la ventanita de pago. Al confirmar, la fecha avanza un mes, la alerta
+               desaparece y el pago sale solo en la caja como "Pago a mecánico". -->
+          <button class="pay-button" type="button" [attr.aria-label]="'Registrar pago de ' + mecanico.nombre" [disabled]="!!pagando()" (click)="abrirPago(mecanico)">
             @if (pagando() === mecanico.id) { <span class="spinner small-spinner" aria-hidden="true"></span> }
             Registrar pago
           </button>
@@ -209,4 +210,63 @@
       </button>
     </div>
   </form>
+</dialog>
+
+<!-- 6. VENTANITA DE PAGO: monto editable + forma de pago. Se descuenta solo de la caja abierta. -->
+<dialog #dialogoPago class="mechanic-dialog pay-dialog" aria-labelledby="pay-title" (cancel)="cerrarPago($event)">
+  @if (mecanicoAPagar(); as mecanico) {
+    <div class="dialog-header">
+      <div><span class="eyebrow">PAGO DE SUELDO</span><h2 id="pay-title">Registrar pago</h2></div>
+      <button class="icon-button close-dialog" type="button" aria-label="Cerrar" [disabled]="!!pagando()" (click)="cerrarPago()">×</button>
+    </div>
+
+    <!-- A quién se le paga y cuánto es su sueldo -->
+    <div class="pay-summary">
+      <span class="avatar" aria-hidden="true">{{ mecanico.nombre.charAt(0) }}</span>
+      <div><strong>{{ mecanico.nombre }}</strong><span>Sueldo {{ mecanico.montoPago | currency:'PEN':'S/ ':'1.2-2' }} · Fecha de pago {{ formatearFecha(mecanico.fechaPago) }}</span></div>
+    </div>
+
+    <!-- Sin caja abierta no se puede pagar -->
+    @if (!cajaAbierta()) {
+      <p class="notice failure" role="alert">La caja no está abierta. Ve al módulo <strong>Caja</strong> y ábrela para poder registrar el pago.</p>
+    }
+
+    <div class="field-row">
+      <!-- Monto: viene con el sueldo, pero se puede cambiar (por ejemplo, pagar menos) -->
+      <div class="field">
+        <label for="pay-amount">Monto a pagar <span class="required">*</span></label>
+        <span class="price-input"><span>S/</span><input id="pay-amount" type="number" min="0.01" max="999999.99" step="0.01" inputmode="decimal" [value]="montoAPagar()" (input)="cambiarMontoPago($any($event.target).value)" (keydown)="bloquearTeclasMonto($event)" /></span>
+        @if (montoAPagar() > 0 && montoAPagar() < mecanico.montoPago) {
+          <small class="hint">Pagarás {{ mecanico.montoPago - montoAPagar() | currency:'PEN':'S/ ':'1.2-2' }} menos que su sueldo.</small>
+        } @else if (montoAPagar() > mecanico.montoPago) {
+          <small class="hint">Pagarás {{ montoAPagar() - mecanico.montoPago | currency:'PEN':'S/ ':'1.2-2' }} más que su sueldo.</small>
+        }
+      </div>
+      <!-- Forma de pago: solo el efectivo sale del cajón -->
+      <div class="field">
+        <label for="pay-method">Forma de pago <span class="required">*</span></label>
+        <select id="pay-method" [value]="metodoPago()" (change)="metodoPago.set($any($event.target).value)">
+          <option value="efectivo">Efectivo</option>
+          <option value="yape">Yape</option>
+          <option value="transferencia">Transferencia</option>
+        </select>
+        @if (metodoPago() === 'efectivo' && cajaAbierta()) {
+          <small class="hint">Efectivo en caja: {{ efectivoEnCaja() | currency:'PEN':'S/ ':'1.2-2' }}</small>
+        }
+      </div>
+    </div>
+
+    @if (cajaAbierta(); as caja) {
+      <p class="pay-info">Se registrará solo como salida <strong>"Pago a mecánico"</strong> en la caja del {{ formatearFecha(caja.fecha) }}.</p>
+    }
+    @if (errorPago()) { <p class="notice failure" role="alert">{{ errorPago() }}</p> }
+
+    <div class="dialog-actions">
+      <button class="button secondary" type="button" [disabled]="!!pagando()" (click)="cerrarPago()">Cancelar</button>
+      <button class="button pay-confirm" type="button" [disabled]="!!pagando() || !cajaAbierta()" (click)="confirmarPago()">
+        @if (pagando()) { <span class="spinner small-spinner" aria-hidden="true"></span> }
+        {{ pagando() ? 'Pagando…' : 'Confirmar pago' }}
+      </button>
+    </div>
+  }
 </dialog>

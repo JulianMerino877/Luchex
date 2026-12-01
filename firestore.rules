@@ -17,10 +17,12 @@ service cloud.firestore {
           ])
           && datos.keys().hasOnly([
             'nombre', 'celular', 'especialidad', 'fechaIngreso', 'montoPago', 'fechaPago', 'activo',
-            'creado', 'creadoPor', 'actualizado', 'actualizadoPor'
+            'ultimoPago', 'creado', 'creadoPor', 'actualizado', 'actualizadoPor'
           ])
           // Los mecánicos registrados antes de estos campos no los tienen y se consideran activos.
           && (!('activo' in datos) || datos.activo is bool)
+          // Fecha del último sueldo pagado (AAAA-MM-DD). La guarda "Registrar pago".
+          && (!('ultimoPago' in datos) || fechaValida(datos.ultimoPago))
           && (!('celular' in datos) || (datos.celular is string && datos.celular.matches('9[0-9]{8}')))
           && datos.nombre is string && datos.nombre.size() <= 120
           && datos.nombre.matches('[\\s\\S]*\\S[\\s\\S]*')

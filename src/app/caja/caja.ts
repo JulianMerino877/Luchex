@@ -12,10 +12,10 @@ import { CurrencyPipe, DatePipe } from '@angular/common';
 import { Component, computed, ElementRef, inject, OnDestroy, signal, ViewChild } from '@angular/core';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { TallerDataService } from '../taller/taller-data.service';
-import { MetodoPago, totalOrden, totalProductos } from '../taller/taller.models';
+import { MetodoPago } from '../taller/taller.models';
 import {
   Caja as CajaDia, CajaService, CATEGORIAS_INGRESO, CATEGORIAS_SALIDA, CierreCaja, DENOMINACIONES, estadoDiferencia,
-  fechaLocal, IngresoVenta, MovimientoCaja, redondear, resumirCaja, totalContado,
+  fechaLocal, IngresoVenta, ingresosDeVentas, MovimientoCaja, redondear, resumirCaja, totalContado,
 } from './caja.service';
 
 /** Una fila de la tabla de movimientos del día. */
@@ -249,10 +249,13 @@ export class Caja implements OnDestroy {
     });
   }
 
-  /** Quita un ingreso o salida manual (las ventas y la apertura no se quitan aquí). */
+  /**
+   * Quita un ingreso o salida MANUAL. Las ventas, la apertura y los automáticos (ej. pago a
+   * un mecánico) no se quitan aquí: se corrigen desde su propio módulo.
+   */
   protected async quitarMovimiento(fila: FilaMovimiento): Promise<void> {
     const caja = this.cajaAbierta();
-    if (!caja || !fila.movimiento || this.quitando()) return;
+    if (!caja || !fila.movimiento || fila.movimiento.origen || this.quitando()) return;
     this.quitando.set(fila.id);
     this.errorAccion.set('');
     try {
@@ -329,26 +332,7 @@ export class Caja implements OnDestroy {
 
   /** Ventas cobradas en una fecha, listas para sumar en la caja. */
   private ingresosVentas(fecha: string): IngresoVenta[] {
-    const ordenes = this.data.ordenes();
-    return this.data.ventas()
-      .filter(venta => venta.estado === 'pagada' && venta.pagadaEn && fechaLocal(venta.pagadaEn) === fecha)
-      .map(venta => {
-        const orden = ordenes.find(item => item.id === venta.ordenId);
-        const cliente = venta.cliente || orden?.cliente || 'Cliente';
-        // Monto cobrado: Ventas lo guarda en céntimos al cobrar (cobro.totalCentimos).
-        // Si no está (ventas antiguas), se calcula con la orden y los productos.
-        const monto = venta.cobro
-          ? venta.cobro.totalCentimos / 100
-          : redondear((orden ? totalOrden(orden) : 0) + totalProductos(venta));
-        return {
-          id: venta.id,
-          descripcion: `${venta.folio} · ${cliente}`,
-          monto,
-          // "tarjeta" solo existe en ventas antiguas importadas: no entra al cajón, se suma con transferencias.
-          metodo: venta.metodoPago === 'efectivo' || venta.metodoPago === 'yape' ? venta.metodoPago : 'transferencia',
-          hora: venta.pagadaEn as string,
-        };
-      });
+    return ingresosDeVentas(this.data.ventas(), this.data.ordenes(), fecha);
   }
 
   /** Guarda con la ventana bloqueada; si sale bien la cierra, si falla muestra el error dentro. */

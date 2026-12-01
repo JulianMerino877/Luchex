@@ -148,6 +148,32 @@ describe('Caja', () => {
     expect(texto()).toContain('La caja no cuadra');
   }));
 
+  it('shows the mechanic payment as automatic and does not allow removing it from Caja', () => {
+    servicio.cajas.set([cajaAbierta({
+      movimientos: [
+        { id: 'm1', tipo: 'salida', categoria: 'Alimentación', descripcion: 'Almuerzo', monto: 15, metodo: 'efectivo', hora: ahora },
+        { id: 'm2', tipo: 'salida', categoria: 'Pago a mecánico', descripcion: 'Sueldo de Luis Soto (31/01/2020)', monto: 900,
+          metodo: 'yape', hora: ahora, origen: 'mecanicos', referenciaId: '3' },
+      ],
+    })]);
+    fixture.detectChanges();
+    const fila = [...fixture.nativeElement.querySelectorAll('tbody tr')]
+      .find((tr: HTMLElement) => tr.textContent?.includes('Sueldo de Luis Soto')) as HTMLElement;
+    expect(fila.textContent).toContain('Automático');
+    expect(fila.querySelector('.delete-button')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.delete-button').length).toBe(1);   // solo el almuerzo (manual)
+  });
+
+  it('does not offer "Pago a mecánico" as a manual expense', () => {
+    servicio.cajas.set([cajaAbierta()]);
+    fixture.detectChanges();
+    boton('Registrar salida').click();
+    fixture.detectChanges();
+    const opciones = [...elemento<HTMLSelectElement>('#mov-category').options].map(opcion => opcion.text);
+    expect(opciones).toContain('Alimentación');
+    expect(opciones).not.toContain('Pago a mecánico');
+  });
+
   it('warns when yesterday\'s cash register is still open', () => {
     servicio.cajas.set([cajaAbierta({ id: '2020-01-01', fecha: '2020-01-01' })]);
     fixture.detectChanges();

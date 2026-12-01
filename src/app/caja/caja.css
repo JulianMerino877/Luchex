@@ -200,3 +200,4 @@ small { display: block; margin-top: 5px; font-size: 12px; line-height: 1.4; }
   td { grid-template-columns: 84px minmax(0, 1fr); }
   .heading-icon { display: none; }
 }
+.auto { margin-left: 4px; color: #2e7a4f; font-weight: 700; }

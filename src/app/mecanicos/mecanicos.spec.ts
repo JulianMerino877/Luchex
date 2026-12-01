@@ -1,5 +1,7 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
+import { Caja as CajaDia, CajaService, fechaLocal } from '../caja/caja.service';
+import { TallerDataService } from '../taller/taller-data.service';
 import { formatearCelular, formatearFecha, Mecanicos } from './mecanicos';
 import {
   esEspecialidadValida, esFechaValida, esNombreValido, filtrarMecanicos, formatearEspecialidad, formatearNombre,
@@ -19,6 +21,8 @@ describe('Mecanicos', () => {
     cargar: jasmine.Spy;
     mensajeError: (error: Error) => string;
   };
+  let cajas: ReturnType<typeof signal<CajaDia[]>>;
+  const hoy = fechaLocal();
   // Juan paga en el futuro, Rosa está atrasada pero inactiva y Luis está atrasado y activo.
   const mecanicos: Mecanico[] = [
     { id: '1', nombre: 'Juan Pérez', celular: '987654321', especialidad: 'Motor', fechaIngreso: '2025-03-10', montoPago: 1200, fechaPago: '2099-11-30', activo: true, creado: null },
@@ -37,8 +41,17 @@ describe('Mecanicos', () => {
       cargar: jasmine.createSpy('cargar'),
       mensajeError: error => error.message,
     };
+    // Caja abierta hoy con S/ 1000 en efectivo y sin ventas (para el pago conectado con Caja).
+    cajas = signal<CajaDia[]>([{
+      id: hoy, fecha: hoy, estado: 'abierta', montoApertura: 1000, movimientos: [], abiertaEn: null, cierre: null, cerradaEn: null,
+    }]);
     await TestBed.configureTestingModule({
-      imports: [Mecanicos], providers: [{ provide: MecanicosService, useValue: servicio }],
+      imports: [Mecanicos],
+      providers: [
+        { provide: MecanicosService, useValue: servicio },
+        { provide: CajaService, useValue: { cajas } },
+        { provide: TallerDataService, useValue: { ventas: signal([]), ordenes: signal([]) } },
+      ],
     }).compileComponents();
     fixture = TestBed.createComponent(Mecanicos);
     fixture.detectChanges();
@@ -96,13 +109,65 @@ describe('Mecanicos', () => {
     expect(texto()).not.toContain('Toca pagar a Rosa Quispe');
   });
 
-  it('registers the payment and shows the next payment date', fakeAsync(() => {
+  // ----- Pago conectado con Caja -----
+  const abrirPago = () => {
     elemento<HTMLButtonElement>('[aria-label="Registrar pago de Luis Soto"]').click();
+    fixture.detectChanges();
+  };
+  const confirmar = () => {
+    elemento<HTMLButtonElement>('.pay-confirm').click();
     tick();
     fixture.detectChanges();
-    expect(servicio.registrarPago).toHaveBeenCalledOnceWith(mecanicos[2]);
-    expect(elemento<HTMLElement>('.toast').textContent).toContain('Pago de Luis Soto registrado. Próximo pago: 29/02/2020.');
+  };
+
+  it('opens a payment window with the salary already filled in', () => {
+    abrirPago();
+    expect(elemento<HTMLElement>('.pay-summary').textContent).toContain('Luis Soto');
+    expect(elemento<HTMLInputElement>('#pay-amount').value).toBe('900');
+    expect(elemento<HTMLElement>('.pay-info').textContent).toContain('Pago a mecánico');
+  });
+
+  it('pays the full salary and registers it in the open cash register', fakeAsync(() => {
+    abrirPago();
+    confirmar();
+    expect(servicio.registrarPago).toHaveBeenCalledOnceWith(mecanicos[2], 'efectivo', hoy, 900);
+    expect(elemento<HTMLElement>('.toast').textContent).toContain('Pago de Luis Soto (S/ 900.00) registrado en caja. Próximo pago: 29/02/2020.');
     tick(3000);
+  }));
+
+  it('allows paying a different amount and another payment method', fakeAsync(() => {
+    abrirPago();
+    escribir('#pay-amount', '650.50');
+    expect(elemento<HTMLElement>('.pay-dialog').textContent).toContain('Pagarás S/ 249.50 menos que su sueldo.');
+    const metodo = elemento<HTMLSelectElement>('#pay-method');
+    metodo.value = 'yape';
+    metodo.dispatchEvent(new Event('change'));
+    confirmar();
+    expect(servicio.registrarPago).toHaveBeenCalledOnceWith(mecanicos[2], 'yape', hoy, 650.5);
+    tick(3000);
+  }));
+
+  it('does not pay in cash more than there is in the drawer', fakeAsync(() => {
+    abrirPago();
+    escribir('#pay-amount', '1500');
+    confirmar();
+    expect(servicio.registrarPago).not.toHaveBeenCalled();
+    expect(elemento<HTMLElement>('.pay-dialog').textContent).toContain('Solo hay S/ 1000.00 en efectivo en la caja.');
+  }));
+
+  it('does not allow paying when the cash register is not open', () => {
+    cajas.set([]);
+    abrirPago();
+    expect(elemento<HTMLElement>('.pay-dialog').textContent).toContain('La caja no está abierta');
+    expect(elemento<HTMLButtonElement>('.pay-confirm').disabled).toBeTrue();
+  });
+
+  it('rejects an empty or invalid amount', fakeAsync(() => {
+    abrirPago();
+    escribir('#pay-amount', '0');
+    confirmar();
+    expect(servicio.registrarPago).not.toHaveBeenCalled();
+    expect(elemento<HTMLElement>('.pay-dialog').textContent).toContain('Ingresa un monto mayor a 0');
   }));
 
   it('hides the payments area when nothing is due', () => {

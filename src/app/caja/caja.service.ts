@@ -19,7 +19,7 @@ import {
   serverTimestamp, Timestamp, updateDoc,
 } from 'firebase/firestore';
 import { environment } from '../../enviroments/environment';
-import { MetodoPago } from '../taller/taller.models';
+import { MetodoPago, OrdenTrabajo, totalOrden, totalProductos, Venta } from '../taller/taller.models';
 
 // -------------------------------------------------------------------------------------
 // Tipos
@@ -27,7 +27,14 @@ import { MetodoPago } from '../taller/taller.models';
 
 export type TipoMovimiento = 'ingreso' | 'salida';
 
-/** Ingreso o salida registrado a mano (las ventas se suman aparte, solas). */
+/** Módulos que registran movimientos en la caja automáticamente. */
+export type OrigenMovimiento = 'mecanicos';
+
+/**
+ * Ingreso o salida de la caja (las VENTAS no se guardan aquí: se suman aparte, solas).
+ * - Manual: lo registra el usuario en Caja (alimentación, servicios, compras…).
+ * - Automático: lo registra otro módulo (por ahora, el pago a un mecánico). Tiene "origen".
+ */
 export interface MovimientoCaja {
   id: string;
   tipo: TipoMovimiento;
@@ -36,6 +43,8 @@ export interface MovimientoCaja {
   monto: number;          // Siempre positivo; el tipo dice si suma o resta
   metodo: MetodoPago;     // efectivo, yape o transferencia
   hora: string;           // Fecha y hora ISO
+  origen?: OrigenMovimiento;  // Solo en los automáticos: de qué módulo viene
+  referenciaId?: string;      // Solo en los automáticos: ID del registro (ej. el mecánico)
 }
 
 /** Totales separados por forma de pago. */
@@ -71,9 +80,15 @@ export interface IngresoVenta { id: string; descripcion: string; monto: number; 
 /** Billetes y monedas del Perú, de mayor a menor, para el conteo final. */
 export const DENOMINACIONES = [200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1] as const;
 
+/**
+ * Categorías de salidas MANUALES: solo lo que no viene de otro módulo.
+ * "Pago a mecánico" no está aquí porque se registra solo desde Mecánicos.
+ */
 export const CATEGORIAS_SALIDA = [
-  'Compra de repuestos', 'Pago a mecánico', 'Servicios (luz, agua, internet)', 'Alimentación', 'Otros gastos',
+  'Compra de repuestos', 'Servicios (luz, agua, internet)', 'Alimentación', 'Otros gastos',
 ];
+/** Categoría de la salida automática que registra Mecánicos al pagar un sueldo. */
+export const CATEGORIA_PAGO_MECANICO = 'Pago a mecánico';
 export const CATEGORIAS_INGRESO = ['Aporte de efectivo', 'Cobro adicional', 'Otros ingresos'];
 
 const METODOS: MetodoPago[] = ['efectivo', 'yape', 'transferencia'];
@@ -128,6 +143,53 @@ export function totalContado(denominaciones: Record<string, number>): number {
 export function estadoDiferencia(diferencia: number): 'cuadra' | 'sobra' | 'falta' {
   if (Math.abs(diferencia) < 0.005) return 'cuadra';
   return diferencia > 0 ? 'sobra' : 'falta';
+}
+
+/**
+ * Arma un movimiento listo para guardar (con ID y hora), validando sus datos.
+ * Lo usan Caja (manuales) y Mecánicos (automáticos). No deja campos "undefined",
+ * porque Firestore no los acepta.
+ */
+export function nuevoMovimiento(datos: Omit<MovimientoCaja, 'id' | 'hora'>): MovimientoCaja {
+  const descripcion = datos.descripcion.trim().replace(/\s+/g, ' ');
+  if (descripcion.length < 3 || descripcion.length > 120) throw new Error('La descripción debe tener entre 3 y 120 caracteres.');
+  if (!esMontoValido(datos.monto)) throw new Error('El monto debe ser mayor a 0, con máximo 2 decimales.');
+  if (!METODOS.includes(datos.metodo)) throw new Error('Elige una forma de pago válida.');
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    tipo: datos.tipo,
+    categoria: datos.categoria,
+    descripcion,
+    monto: redondear(datos.monto),
+    metodo: datos.metodo,
+    hora: new Date().toISOString(),
+    ...(datos.origen ? { origen: datos.origen } : {}),
+    ...(datos.referenciaId ? { referenciaId: datos.referenciaId } : {}),
+  };
+}
+
+/**
+ * Ventas cobradas en una fecha, listas para sumar en la caja.
+ * El monto es el que Ventas guardó al cobrar (cobro.totalCentimos); en ventas antiguas sin
+ * ese dato se calcula con la orden y los productos. "tarjeta" (solo en ventas antiguas
+ * importadas) no entra al cajón, así que se suma con transferencias.
+ */
+export function ingresosDeVentas(ventas: readonly Venta[], ordenes: readonly OrdenTrabajo[], fecha: string): IngresoVenta[] {
+  return ventas
+    .filter(venta => venta.estado === 'pagada' && venta.pagadaEn && fechaLocal(venta.pagadaEn) === fecha)
+    .map(venta => {
+      const orden = ordenes.find(item => item.id === venta.ordenId);
+      const monto = venta.cobro
+        ? venta.cobro.totalCentimos / 100
+        : redondear((orden ? totalOrden(orden) : 0) + totalProductos(venta));
+      return {
+        id: venta.id,
+        descripcion: `${venta.folio} · ${venta.cliente || orden?.cliente || 'Cliente'}`,
+        monto,
+        metodo: venta.metodoPago === 'efectivo' || venta.metodoPago === 'yape' ? venta.metodoPago : 'transferencia',
+        hora: venta.pagadaEn as string,
+      };
+    });
 }
 
 /** Monto válido: mayor o igual al mínimo, hasta 999999.99 y con máximo 2 decimales. */
@@ -203,17 +265,7 @@ export class CajaService implements OnDestroy {
   /** Registra un ingreso o una salida manual. */
   async agregarMovimiento(fecha: string, movimiento: Omit<MovimientoCaja, 'id' | 'hora'>): Promise<MovimientoCaja> {
     const usuario = this.usuario('registrar movimientos');
-    const descripcion = movimiento.descripcion.trim().replace(/\s+/g, ' ');
-    if (descripcion.length < 3 || descripcion.length > 120) throw new Error('La descripción debe tener entre 3 y 120 caracteres.');
-    if (!esMontoValido(movimiento.monto)) throw new Error('El monto debe ser mayor a 0, con máximo 2 decimales.');
-    if (!METODOS.includes(movimiento.metodo)) throw new Error('Elige una forma de pago válida.');
-    const completo: MovimientoCaja = {
-      ...movimiento,
-      descripcion,
-      monto: redondear(movimiento.monto),
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-      hora: new Date().toISOString(),
-    };
+    const completo = nuevoMovimiento(movimiento);
     // arrayUnion agrega sin pisar lo que otro usuario haya registrado al mismo tiempo.
     await this.ejecutar(() => updateDoc(doc(this.firestore, 'cajas', fecha), {
       movimientos: arrayUnion(completo),
@@ -301,6 +353,8 @@ export class CajaService implements OnDestroy {
           monto: numero(m['monto']),
           metodo: METODOS.includes(m['metodo'] as MetodoPago) ? m['metodo'] as MetodoPago : 'efectivo',
           hora: typeof m['hora'] === 'string' ? m['hora'] : new Date(0).toISOString(),
+          ...(m['origen'] === 'mecanicos' ? { origen: 'mecanicos' as const } : {}),
+          ...(typeof m['referenciaId'] === 'string' ? { referenciaId: m['referenciaId'] } : {}),
         } satisfies MovimientoCaja];
       })
       : [];
