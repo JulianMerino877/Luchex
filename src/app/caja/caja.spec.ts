@@ -29,11 +29,12 @@ describe('Caja', () => {
     movimientos: [{ id: 'm1', tipo: 'salida', categoria: 'Compra de repuestos', descripcion: 'Bujías', monto: 20, metodo: 'efectivo', hora: ahora }],
     ...cambios,
   });
-  /** Venta cobrada hoy (sin orden: el total son solo sus productos). */
+  /** Venta cobrada hoy, con el formato del módulo Ventas (el total cobrado va en céntimos). */
   const venta = (id: string, monto: number, metodo: Venta['metodoPago']): Venta => ({
     id, folio: `V-2026-00${id}`, ordenId: null, cliente: `Cliente ${id}`, moto: '',
     productos: [{ id: 'p', nombre: 'Aceite', cantidad: 1, precioUnitario: monto }],
     estado: 'pagada', metodoPago: metodo, fecha: ahora, pagadaEn: ahora,
+    revision: 1, cobro: { totalCentimos: monto * 100, orden: null },
   });
 
   beforeEach(async () => {
@@ -47,11 +48,7 @@ describe('Caja', () => {
       mensajeError: error => error.message,
     };
     ventas = signal<Venta[]>([venta('1', 50, 'efectivo'), venta('2', 30, 'yape')]);
-    const datos = {
-      ventas,
-      ordenes: signal<OrdenTrabajo[]>([]),
-      totalVenta: (v: Venta) => v.productos.reduce((t, p) => t + p.cantidad * p.precioUnitario, 0),
-    };
+    const datos = { ventas, ordenes: signal<OrdenTrabajo[]>([]) };
     await TestBed.configureTestingModule({
       imports: [Caja],
       providers: [{ provide: CajaService, useValue: servicio }, { provide: TallerDataService, useValue: datos }],

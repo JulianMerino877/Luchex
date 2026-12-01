@@ -12,7 +12,7 @@ import { CurrencyPipe, DatePipe } from '@angular/common';
 import { Component, computed, ElementRef, inject, OnDestroy, signal, ViewChild } from '@angular/core';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { TallerDataService } from '../taller/taller-data.service';
-import { MetodoPago } from '../taller/taller.models';
+import { MetodoPago, totalOrden, totalProductos } from '../taller/taller.models';
 import {
   Caja as CajaDia, CajaService, CATEGORIAS_INGRESO, CATEGORIAS_SALIDA, CierreCaja, DENOMINACIONES, estadoDiferencia,
   fechaLocal, IngresoVenta, MovimientoCaja, redondear, resumirCaja, totalContado,
@@ -333,12 +333,19 @@ export class Caja implements OnDestroy {
     return this.data.ventas()
       .filter(venta => venta.estado === 'pagada' && venta.pagadaEn && fechaLocal(venta.pagadaEn) === fecha)
       .map(venta => {
-        const cliente = venta.cliente || ordenes.find(orden => orden.id === venta.ordenId)?.cliente || 'Cliente';
+        const orden = ordenes.find(item => item.id === venta.ordenId);
+        const cliente = venta.cliente || orden?.cliente || 'Cliente';
+        // Monto cobrado: Ventas lo guarda en céntimos al cobrar (cobro.totalCentimos).
+        // Si no está (ventas antiguas), se calcula con la orden y los productos.
+        const monto = venta.cobro
+          ? venta.cobro.totalCentimos / 100
+          : redondear((orden ? totalOrden(orden) : 0) + totalProductos(venta));
         return {
           id: venta.id,
           descripcion: `${venta.folio} · ${cliente}`,
-          monto: this.data.totalVenta(venta),
-          metodo: venta.metodoPago ?? 'efectivo',
+          monto,
+          // "tarjeta" solo existe en ventas antiguas importadas: no entra al cajón, se suma con transferencias.
+          metodo: venta.metodoPago === 'efectivo' || venta.metodoPago === 'yape' ? venta.metodoPago : 'transferencia',
           hora: venta.pagadaEn as string,
         };
       });

@@ -52,10 +52,12 @@ h2 { margin: 0 0 5px; font-size: 18px; letter-spacing: -.2px; }
 
 /* Tabla (en pantallas medianas se puede deslizar de lado) */
 .table-wrap { overflow-x: auto; }
-table { width: 100%; min-width: 640px; border-collapse: collapse; text-align: left; table-layout: fixed; }
+table { width: 100%; min-width: 740px; border-collapse: collapse; text-align: left; table-layout: fixed; }
 th { padding: 11px 14px; background: #f7f4ef; border-block: 1px solid #eee6dc; color: #6f6357; font-size: 13px; font-weight: 700; letter-spacing: .4px; }
 th:first-child { width: 28%; }
 th:nth-child(3) { width: 90px; }
+.price-column { width: 122px; }
+.product-price { font-variant-numeric: tabular-nums; }
 th:last-child { width: 110px; }
 td { height: 50px; padding: 8px 14px; border-bottom: 1px solid #f0e9e0; font-size: 15px; overflow-wrap: anywhere; }
 tbody tr:last-child td { border-bottom: 0; }
@@ -97,7 +99,7 @@ h3 { margin: 16px 0 0; font-size: 17px; }
 .rescan { min-height: 40px; padding: 8px 0; border: 0; background: transparent; color: #ad4d2a; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .scan-success { padding: 10px 12px; border-radius: 8px; background: #edf5e9; color: #50763b; font-size: 13px; line-height: 1.5; }
 .field { margin: 14px 0; min-width: 0; }
-.field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 94px) minmax(0, 126px); gap: 12px; }
 .field-row .field { margin-bottom: 0; }
 label { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 14px; font-weight: 700; }
 .required { color: #b95732; }

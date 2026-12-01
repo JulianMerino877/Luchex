@@ -1,18 +1,21 @@
-import { CurrencyPipe, DatePipe } from '@angular/common';
-import { Component, computed, inject, OnDestroy, signal } from '@angular/core';
+import { CurrencyPipe, DatePipe, NgTemplateOutlet } from '@angular/common';
+import { Component, computed, ElementRef, inject, OnDestroy, signal, ViewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import { filtrarProductos, Producto, ProductosService } from '../inventario/productos.service';
 import { TallerDataService } from '../taller/taller-data.service';
-import { MetodoPago, OrdenTrabajo, Venta, totalOrden, totalProductos } from '../taller/taller.models';
+import { MetodoPago, OrdenCobrada, ProductoVenta, Venta, totalOrden, totalProductos } from '../taller/taller.models';
 
 @Component({
   selector: 'app-ventas',
-  imports: [CurrencyPipe, DatePipe, FormsModule],
+  imports: [CurrencyPipe, DatePipe, FormsModule, NgTemplateOutlet],
   templateUrl: './ventas.html',
   styleUrl: './ventas.css',
 })
 export class Ventas implements OnDestroy {
+  @ViewChild('dialogoNuevaVenta', { static: true }) private dialogoNuevaVenta!: ElementRef<HTMLDialogElement>;
   private readonly data = inject(TallerDataService);
+  private readonly inventario = inject(ProductosService);
   private readonly route = inject(ActivatedRoute);
 
   protected readonly ventas = computed(() => [...this.data.ventas()].sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)));
@@ -21,20 +24,64 @@ export class Ventas implements OnDestroy {
     const termino = this.busqueda().trim().toLocaleLowerCase('es');
     if (!termino) return this.ventas();
     return this.ventas().filter(venta => [
-      venta.folio, this.clienteDe(venta), this.conceptoDe(venta), this.nombreMetodo(venta),
+      venta.folio, venta.folioAnterior ?? '', this.clienteDe(venta), this.conceptoDe(venta), this.nombreMetodo(venta),
     ].some(valor => valor.toLocaleLowerCase('es').includes(termino)));
   });
   protected readonly seleccionadaId = signal(this.route.snapshot.queryParamMap.get('venta') ?? '');
   protected readonly ventaSeleccionada = computed(() =>
-    this.data.ventas().find(venta => venta.id === this.seleccionadaId()) ?? this.ventas()[0] ?? null);
+    this.data.ventas().find(venta => venta.id === this.seleccionadaId()
+      || venta.origenLocalId === this.seleccionadaId()) ?? null);
   protected readonly ordenSeleccionada = computed(() => {
-    const ordenId = this.ventaSeleccionada()?.ordenId;
-    return ordenId ? this.data.ordenes().find(orden => orden.id === ordenId) ?? null : null;
+    const venta = this.ventaSeleccionada();
+    return venta ? this.ordenDe(venta) : null;
   });
+  protected readonly cargandoVentas = this.data.cargandoVentas;
+  protected readonly errorVentas = this.data.errorVentas;
+  protected readonly procesando = signal(false);
+  private readonly borrador = signal<{ venta: Venta; productos: ProductoVenta[]; metodo: MetodoPago } | null>(null);
+  protected readonly productosDetalle = computed(() => {
+    const venta = this.ventaSeleccionada();
+    const borrador = this.borrador();
+    return venta?.estado === 'pendiente' && borrador?.venta.id === venta.id
+      ? borrador.productos : venta?.productos ?? [];
+  });
+  protected readonly mostrandoInventario = signal(false);
   protected readonly creandoVenta = signal(false);
   protected readonly clienteNuevo = signal('');
+  protected readonly productosNueva = signal<ProductoVenta[]>([]);
+  protected readonly totalNueva = computed(() => totalProductos({ productos: this.productosNueva() }));
+  protected readonly productosEditables = computed(() =>
+    this.creandoVenta() ? this.productosNueva() : this.productosDetalle());
+  protected readonly busquedaInventario = signal('');
+  protected readonly cargandoInventario = this.inventario.cargando;
+  protected readonly errorInventario = this.inventario.error;
+  protected readonly coincidenciasInventario = computed(() => {
+    const busqueda = this.busquedaInventario().trim();
+    const productos = this.inventario.productos();
+    return busqueda ? filtrarProductos(productos, busqueda) : productos.slice(0, 5);
+  });
+  protected readonly inventarioPorId = computed(() =>
+    new Map(this.inventario.productos().map(producto => [producto.id, producto])));
+  protected readonly cantidadesPorRepuesto = computed(() => {
+    const cantidades = new Map<string, number>();
+    for (const linea of this.productosEditables()) {
+      if (linea.productoId && Number.isFinite(linea.cantidad)) {
+        cantidades.set(linea.productoId, (cantidades.get(linea.productoId) ?? 0) + Math.max(0, linea.cantidad));
+      }
+    }
+    return cantidades;
+  });
+  protected readonly metodoPago = computed(() => {
+    const venta = this.ventaSeleccionada();
+    const borrador = this.borrador();
+    const metodo = venta && borrador?.venta.id === venta.id ? borrador.metodo : venta?.metodoPago;
+    return metodo && metodo !== 'tarjeta' ? metodo : 'efectivo';
+  });
+  protected readonly totalDetalle = computed(() => {
+    const venta = this.ventaSeleccionada();
+    return venta ? this.totalVenta({ ...venta, productos: this.productosDetalle() }) : 0;
+  });
   protected readonly mostrarServicios = signal(false);
-  protected readonly metodoPago = signal<MetodoPago>('efectivo');
   protected readonly aviso = signal('');        // Mensaje verde flotante sobre la tabla (3 s)
   protected readonly errorAccion = signal('');  // Error en rojo arriba de la tabla
   private temporizadorAviso?: ReturnType<typeof setTimeout>;
@@ -100,34 +147,78 @@ export class Ventas implements OnDestroy {
   });
 
   protected seleccionar(venta: Venta): void {
+    this.cerrarNuevaVenta();
     this.seleccionadaId.set(venta.id);
     this.mostrarServicios.set(false);
-    this.metodoPago.set(venta.metodoPago ?? 'efectivo');
+    this.borrador.set(null);
+    this.mostrandoInventario.set(false);
     this.errorAccion.set('');
   }
 
-  /** Crea una venta sin orden y abre su ventana para agregar productos. */
+  protected cerrarDetalle(): void {
+    if (this.procesando()) return;
+    this.seleccionadaId.set('');
+    this.borrador.set(null);
+    this.mostrandoInventario.set(false);
+    this.errorAccion.set('');
+  }
+
+  protected abrirNuevaVenta(): void {
+    if (this.procesando() || this.creandoVenta()) return;
+    this.cerrarDetalle();
+    this.busquedaInventario.set('');
+    this.creandoVenta.set(true);
+    this.dialogoNuevaVenta.nativeElement.showModal();
+    this.dialogoNuevaVenta.nativeElement.querySelector<HTMLInputElement>('input[name="cliente"]')?.focus();
+  }
+
+  protected cancelarNuevaVenta(evento?: Event): void {
+    evento?.preventDefault();
+    if (this.procesando()) return;
+    this.cerrarNuevaVenta();
+    this.errorAccion.set('');
+  }
+
+  private cerrarNuevaVenta(): void {
+    const dialogo = this.dialogoNuevaVenta.nativeElement;
+    if (dialogo.open) dialogo.close();
+    this.creandoVenta.set(false);
+    this.clienteNuevo.set('');
+    this.productosNueva.set([]);
+  }
+
   protected async crearVentaDirecta(): Promise<void> {
     const cliente = this.clienteNuevo().trim();
     if (!cliente) {
       this.mostrarError('Ingresa el nombre del cliente para crear la venta.');
       return;
     }
-    try {
-      const venta = await this.data.crearVentaDirecta(cliente);
-      this.seleccionadaId.set(venta.id);
-      this.clienteNuevo.set('');
-      this.creandoVenta.set(false);
-      this.mostrarAviso('Venta directa creada. Agrega los productos que comprará el cliente.');
-    } catch (error) {
-      this.mostrarError(error instanceof Error ? error.message : 'No se pudo crear la venta.');
-    }
+    await this.ejecutar(async () => {
+      const venta = await this.data.crearVentaDirecta(cliente, this.productosNueva());
+      this.seleccionar(venta);
+      this.mostrarAviso('Venta creada. Revisa el total y registra el cobro.');
+    });
   }
 
-  protected agregarProducto(): void {
-    const venta = this.ventaSeleccionada();
-    if (!venta || venta.estado === 'pagada') return;
-    this.data.agregarProductoVacio(venta.id);
+  protected abrirInventario(): void {
+    this.busquedaInventario.set('');
+    this.mostrandoInventario.set(true);
+  }
+
+  protected agregarRepuesto(repuesto: Producto): void {
+    const precioUnitario = repuesto.precioUnitario;
+    if (precioUnitario === null || (this.cantidadesPorRepuesto().get(repuesto.id) ?? 0) >= repuesto.total) return;
+    this.editarProductos(productos => {
+      const existente = productos.find(producto => producto.productoId === repuesto.id);
+      return existente
+        ? productos.map(producto => producto.id === existente.id
+          ? { ...producto, cantidad: Math.max(0, producto.cantidad) + 1 } : producto)
+        : [...productos, {
+          id: crypto.randomUUID(), productoId: repuesto.id, codigo: repuesto.codigo,
+          nombre: repuesto.nombre || repuesto.codigo, cantidad: 1, precioUnitario,
+        }];
+    });
+    this.mostrandoInventario.set(false);
   }
 
   protected actualizarProducto(
@@ -135,73 +226,80 @@ export class Ventas implements OnDestroy {
     campo: 'nombre' | 'cantidad' | 'precioUnitario',
     valor: string | number,
   ): void {
-    const venta = this.ventaSeleccionada();
-    if (!venta || venta.estado === 'pagada') return;
-    this.data.actualizarProducto(venta.id, productoId, campo, valor);
+    this.editarProductos(productos => productos.map(producto => producto.id === productoId
+      ? { ...producto, [campo]: campo === 'nombre' ? String(valor) : Number(valor) } : producto));
   }
 
   protected quitarProducto(productoId: string): void {
-    const venta = this.ventaSeleccionada();
-    if (!venta || venta.estado === 'pagada') return;
-    this.data.quitarProducto(venta.id, productoId);
+    this.editarProductos(productos => productos.filter(producto => producto.id !== productoId));
   }
 
-  /** Botón "Guardar": sube a Firestore los productos y la forma de pago elegida. */
-  protected async guardarCambios(): Promise<void> {
+  private editarProductos(cambiar: (productos: ProductoVenta[]) => ProductoVenta[]): void {
+    if (this.procesando()) return;
+    if (this.creandoVenta()) this.productosNueva.update(cambiar);
+    else this.editarBorrador(borrador => ({ ...borrador, productos: cambiar(borrador.productos) }));
+  }
+
+  protected cambiarMetodo(metodo: MetodoPago): void {
+    this.editarBorrador(borrador => ({ ...borrador, metodo }));
+  }
+
+  private editarBorrador(cambiar: (borrador: NonNullable<ReturnType<typeof this.borrador>>) =>
+    NonNullable<ReturnType<typeof this.borrador>>): void {
     const venta = this.ventaSeleccionada();
-    if (!venta) return;
-    if (venta.estado === 'pendiente') this.data.actualizarMetodoPago(venta.id, this.metodoPago());
-    try {
-      await this.data.guardarVenta(venta.id);
+    if (!venta || venta.estado !== 'pendiente' || this.procesando()) return;
+    this.borrador.set(cambiar(this.borrador() ?? { venta, productos: venta.productos, metodo: this.metodoPago() }));
+  }
+
+  protected async guardarCambios(): Promise<void> {
+    const venta = this.borrador()?.venta ?? this.ventaSeleccionada();
+    if (!venta || venta.estado !== 'pendiente') return;
+    await this.ejecutar(async () => {
+      await this.data.guardarVenta(venta, this.productosDetalle(), this.metodoPago());
       this.mostrarAviso('Cambios de la venta guardados correctamente.');
       this.seleccionadaId.set('');
-    } catch (error) {
-      this.mostrarError(error instanceof Error ? error.message : 'No se pudieron guardar los cambios.');
-    }
-  }
-
-  /** Cerrar la ventana (× o clic afuera): si hay cambios sin guardar, se guardan solos. */
-  protected async cerrarDetalle(): Promise<void> {
-    const id = this.seleccionadaId();
-    this.seleccionadaId.set('');
-    if (!id || !this.data.tieneCambios(id)) return;
-    try {
-      await this.data.guardarVenta(id);
-      this.mostrarAviso('Cambios de la venta guardados correctamente.');
-    } catch (error) {
-      this.mostrarError(error instanceof Error ? error.message : 'No se pudieron guardar los cambios.');
-    }
+      this.borrador.set(null);
+    });
   }
 
   protected async marcarComoPagado(): Promise<void> {
-    const venta = this.ventaSeleccionada();
-    if (!venta || venta.estado === 'pagada' || this.totalVenta(venta) <= 0) return;
-    const metodo = this.metodoPago();
-    if (!metodo) return;
-    try {
-      await this.data.registrarPago(venta.id, metodo);
+    const venta = this.borrador()?.venta ?? this.ventaSeleccionada();
+    if (!venta || venta.estado === 'pagada' || this.totalDetalle() <= 0) return;
+    await this.ejecutar(async () => {
+      await this.data.registrarPago(venta, this.productosDetalle(), this.metodoPago(), this.totalDetalle());
       this.mostrarAviso(venta.ordenId
         ? 'Venta marcada como pagada. La orden asociada cambió automáticamente a Pagado.'
         : 'Venta marcada como pagada correctamente.');
       this.seleccionadaId.set('');
-    } catch (error) {
-      this.mostrarError(error instanceof Error ? error.message : 'No se pudo registrar el pago.');
-    }
+      this.borrador.set(null);
+    });
   }
 
   protected async modificarVenta(): Promise<void> {
     const venta = this.ventaSeleccionada();
     if (!venta || venta.estado !== 'pagada') return;
-    try {
-      await this.data.reabrirVenta(venta.id);
-      this.metodoPago.set('efectivo');
+    await this.ejecutar(async () => {
+      await this.data.reabrirVenta(venta);
+      this.borrador.set(null);
       this.mostrarAviso('La venta está habilitada nuevamente para modificarla.');
+    });
+  }
+
+  private async ejecutar(accion: () => Promise<void>): Promise<void> {
+    if (this.procesando()) return;
+    this.procesando.set(true);
+    this.errorAccion.set('');
+    try {
+      await accion();
     } catch (error) {
-      this.mostrarError(error instanceof Error ? error.message : 'No se pudo modificar la venta.');
+      this.mostrarError(this.data.mensajeError(error));
+    } finally {
+      this.procesando.set(false);
     }
   }
 
-  protected ordenDe(venta: Venta): OrdenTrabajo | null {
+  protected ordenDe(venta: Venta): OrdenCobrada | null {
+    if (venta.cobro) return venta.cobro.orden;
     return venta.ordenId ? this.data.ordenes().find(orden => orden.id === venta.ordenId) ?? null : null;
   }
 
@@ -225,18 +323,19 @@ export class Ventas implements OnDestroy {
 
   protected nombreMetodo(venta: Venta): string {
     if (venta.estado !== 'pagada') return 'Pendiente';
-    const nombres: Record<MetodoPago, string> = {
-      efectivo: 'Efectivo', yape: 'Yape', transferencia: 'Transferencia',
+    const nombres: Record<NonNullable<Venta['metodoPago']>, string> = {
+      efectivo: 'Efectivo', yape: 'Yape', transferencia: 'Transferencia', tarjeta: 'Tarjeta',
     };
     return venta.metodoPago ? nombres[venta.metodoPago] : 'Pendiente';
   }
 
   protected totalVenta(venta: Venta): number {
+    if (venta.cobro) return venta.cobro.totalCentimos / 100;
     const orden = this.ordenDe(venta);
     return (orden ? totalOrden(orden) : 0) + totalProductos(venta);
   }
 
-  protected subtotalOrden(orden: OrdenTrabajo): number {
+  protected subtotalOrden(orden: OrdenCobrada): number {
     return totalOrden(orden);
   }
 

@@ -29,8 +29,36 @@ h1 span { color: #c6502c; }
 .notice button, .search button { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 20px; }
 
 /* Formulario de venta directa */
-.direct-sale { display: grid; grid-template-columns: auto minmax(220px, 360px) auto; align-items: end; gap: 12px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid #e4ddd4; border-radius: 8px; background: #fff; }
-.direct-sale-title { align-self: center; white-space: nowrap; }
+.direct-dialog {
+  --direct-dialog-offset: clamp(12px, 6dvh, 60px);
+  position: fixed;
+  inset: 0;
+  width: min(620px, calc(100% - 24px));
+  max-width: none;
+  height: fit-content;
+  margin: var(--direct-dialog-offset) auto auto;
+  padding: 0;
+  border: 1px solid #e4ddd4;
+  border-radius: 14px;
+  background: #fff;
+  color: #3b332c;
+  box-shadow: 0 16px 48px #230e0a55;
+  overflow: hidden;
+}
+.direct-dialog::backdrop { background: #21171180; }
+.direct-sale { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: min(640px, calc(100dvh - var(--direct-dialog-offset) - 16px)); }
+.direct-header, .direct-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 18px; background: #fcfaf8; }
+.direct-header { border-bottom: 1px solid #eee6dc; }
+.direct-header h2 { margin: 0; font-size: 18px; }
+.direct-body { display: grid; align-content: start; gap: 14px; padding: 14px 18px; overflow: auto; }
+.direct-body > .notice { margin: 0; }
+.direct-footer { border-top: 1px solid #eee6dc; flex-wrap: wrap; }
+.direct-total { display: grid; gap: 2px; margin-right: auto; font-size: 12px; }
+.direct-total strong { color: #a83921; font-size: 16px; }
+.direct-footer .direct-actions { margin-left: auto; }
+.direct-sale .direct-actions .button { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+.direct-products { border-top: 1px solid #eee6dc; }
+.direct-products .product-columns, .direct-products .product-list { padding-inline: 0; }
 .direct-actions { display: flex; gap: 8px; }
 label { display: grid; gap: 6px; font-size: 14px; font-weight: 700; }
 input, select { width: 100%; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid #ddd; border-radius: 8px; outline: 0; background: #fff; color: #333; font-size: 15px; }
@@ -124,6 +152,31 @@ td small { color: #8d8073; font-size: 12px; }
 .product-editor input { height: 36px; }
 .product-list > div > span { display: grid; gap: 3px; }
 .product-list small { color: #8d8073; }
+.inventory-picker { display: grid; gap: 8px; padding: 12px 14px; background: #fcfaf8; }
+.inventory-picker p, .inventory-picker small { color: #7d6f62; font-size: 12px; }
+.inventory-results { display: grid; gap: 4px; max-height: 220px; overflow: auto; }
+.inventory-results button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 9px; border: 1px solid #e4ddd4; border-radius: 6px; background: #fff; text-align: left; }
+.inventory-results button:hover:not(:disabled) { background: #fff2ee; }
+.inventory-results button:disabled { opacity: .6; cursor: not-allowed; }
+.inventory-results button > span, .stock-line { min-width: 0; overflow-wrap: anywhere; }
+.inventory-results button > span { display: grid; }
+.inventory-results button > small { flex-shrink: 0; }
+.direct-sale .inventory-picker { min-width: 0; gap: 4px; padding: 0; background: transparent; }
+.direct-sale .inventory-results { gap: 0; max-height: 145px; }
+.direct-sale .inventory-results button {
+  min-height: 28px;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 0;
+  border-bottom: 1px solid #f0e9e0;
+  border-radius: 0;
+  font-size: 13px;
+}
+.direct-sale .inventory-results button > span { display: flex; align-items: baseline; gap: 6px; }
+.direct-sale .inventory-results button > span > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.direct-sale .inventory-results button > span > small { flex: 0 1 auto; max-width: 40%; }
+.direct-sale .inventory-results button > small { white-space: nowrap; }
+.product-list .stock-insuficiente { color: #ad3022; font-weight: 700; }
 .product-list button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: #fff2ee; color: #c43d3d; font-size: 17px; }
 .product-list > .no-products { display: flex; gap: 10px; margin: 12px 0; padding: 12px; border: 1px dashed #ddd5cc; border-radius: 8px; color: #8d8073; font-size: 13px; }
 .no-products button { width: auto; height: auto; margin-left: auto; padding: 4px; background: transparent; color: #c6502c; font-size: 13px; font-weight: 700; }
@@ -149,8 +202,6 @@ td small { color: #8d8073; font-size: 12px; }
 @media (max-width: 700px) {
   .page-header { align-items: flex-start; flex-direction: column; gap: 12px; }
   .page-header .button { width: 100%; }
-  .direct-sale { grid-template-columns: 1fr; }
-  .direct-actions .button { flex: 1; }
   .registry-header { padding: 12px; }
   .table-scroll { padding: 0 12px; overflow: visible; }
   table { display: block; min-width: 0; }

@@ -1,132 +1,115 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { DocumentReference, Timestamp, Transaction } from 'firebase/firestore';
 import { OrdenesService } from '../ordenes/ordenes.service';
-import { VentasService } from '../ventas/ventas.service';
 import { TallerDataService } from './taller-data.service';
-import { OrdenTrabajo, totalOrden, totalProductos, Venta } from './taller.models';
+import { ProductoVenta } from './taller.models';
 
-describe('TallerDataService: relación orden-venta (ventas en Firestore)', () => {
-  let ordenesFirestore: {
-    ordenes: ReturnType<typeof signal<OrdenTrabajo[]>>;
-    cargando: ReturnType<typeof signal<boolean>>;
-    error: ReturnType<typeof signal<string>>;
-    guardar: jasmine.Spy;
-    actualizar: jasmine.Spy;
-  };
-  // Firestore de ventas simulado: "guardar" actualiza la lista como lo haría onSnapshot.
-  let ventasFirestore: {
-    ventas: ReturnType<typeof signal<Venta[]>>;
-    cargando: ReturnType<typeof signal<boolean>>;
-    error: ReturnType<typeof signal<string>>;
-    guardar: jasmine.Spy;
-  };
-  const orden: OrdenTrabajo = {
-    id: 'orden-1',
-    folio: 'OT-2026-001',
-    cliente: 'Ana',
-    moto: 'Honda CB190',
-    estado: 'listo',
-    observaciones: '',
-    servicios: [
-      { id: 's1', nombre: 'Cambio de aceite', precio: 30 },
-      { id: 's2', nombre: 'Limpieza de carburador', precio: 40 },
-    ],
-    manoObra: 15,
-    fecha: '2026-09-20T12:00:00Z',
-  };
+describe('TallerDataService: ventas locales', () => {
+  const clave = 'luchex-ventas';
+  let anterior: string | null;
 
   beforeEach(() => {
-    const ordenes = signal<OrdenTrabajo[]>([orden]);
-    ordenesFirestore = {
-      ordenes,
-      cargando: signal(false),
-      error: signal(''),
-      guardar: jasmine.createSpy('guardar'),
-      actualizar: jasmine.createSpy('actualizar').and.callFake(async (actualizada: OrdenTrabajo) => {
-        ordenes.update(lista => lista.map(item => item.id === actualizada.id ? actualizada : item));
-      }),
-    };
-    const ventas = signal<Venta[]>([]);
-    ventasFirestore = {
-      ventas,
-      cargando: signal(false),
-      error: signal(''),
-      guardar: jasmine.createSpy('guardar').and.callFake(async (venta: Venta, nueva: boolean) => {
-        ventas.update(lista => nueva ? [venta, ...lista] : lista.map(item => item.id === venta.id ? venta : item));
-      }),
-    };
+    anterior = localStorage.getItem(clave);
     TestBed.configureTestingModule({
-      providers: [
-        { provide: OrdenesService, useValue: ordenesFirestore },
-        { provide: VentasService, useValue: ventasFirestore },
-      ],
+      providers: [{
+        provide: OrdenesService,
+        useValue: { ordenes: signal([]), cargando: signal(false), error: signal('') },
+      }],
     });
   });
 
-  it('relaciona por ordenId sin copiar servicios ni repuestos y la guarda en Firestore', async () => {
-    const servicio = TestBed.inject(TallerDataService);
-    const venta = await servicio.crearVentaDesdeOrden(orden.id);
-
-    expect(venta.ordenId).toBe(orden.id);
-    expect(venta).not.toEqual(jasmine.objectContaining({ servicios: jasmine.anything() }));
-    expect(ventasFirestore.guardar).toHaveBeenCalledOnceWith(venta, true);
-    expect((await servicio.crearVentaDesdeOrden(orden.id)).id).toBe(venta.id);
-    expect(servicio.ventas().length).toBe(1);
+  afterEach(() => {
+    if (anterior === null) localStorage.removeItem(clave);
+    else localStorage.setItem(clave, anterior);
   });
 
-  it('las ediciones quedan en borrador hasta guardar', async () => {
+  it('conserva el historial y el método de pago original hasta importarlos', () => {
+    const historial = [{ id: 'venta-1', folio: 'V-2026-001', metodoPago: 'tarjeta' }];
+    const contenido = JSON.stringify(historial);
+    localStorage.setItem(clave, contenido);
     const servicio = TestBed.inject(TallerDataService);
-    const venta = await servicio.crearVentaDirecta('Luis');
-    ventasFirestore.guardar.calls.reset();
-
-    servicio.agregarProducto(venta.id, { nombre: 'Casco', cantidad: 1, precioUnitario: 120 });
-    expect(servicio.ventas()[0].productos.length).toBe(1);
-    expect(servicio.tieneCambios(venta.id)).toBeTrue();
-    expect(ventasFirestore.guardar).not.toHaveBeenCalled();
-
-    await servicio.guardarVenta(venta.id);
-    expect(ventasFirestore.guardar).toHaveBeenCalledTimes(1);
-    expect(ventasFirestore.ventas()[0].productos[0].nombre).toBe('Casco');
-    expect(servicio.tieneCambios(venta.id)).toBeFalse();
+    expect(servicio.leerVentasLocales()).toEqual(jasmine.arrayContaining([
+      jasmine.objectContaining(historial[0]),
+    ]));
+    expect(localStorage.getItem(clave)).toBe(contenido);
   });
 
-  it('suma productos adicionales y al pagar actualiza la orden', async () => {
+  it('reporta un historial ilegible y conserva los datos originales', () => {
+    localStorage.setItem(clave, 'historial ilegible');
     const servicio = TestBed.inject(TallerDataService);
-    const venta = await servicio.crearVentaDesdeOrden(orden.id);
-    servicio.agregarProducto(venta.id, { nombre: 'Casco', cantidad: 1, precioUnitario: 120 });
+    expect(() => servicio.leerVentasLocales()).toThrow();
+    expect(localStorage.getItem(clave)).toBe('historial ilegible');
+  });
+});
 
-    const actualizada = servicio.ventas()[0];
-    expect(totalOrden(orden)).toBe(85);
-    expect(totalProductos(actualizada)).toBe(120);
-    expect(servicio.totalVenta(actualizada)).toBe(205);
-
-    await servicio.registrarPago(venta.id, 'yape');
-    expect(servicio.ventas()[0].estado).toBe('pagada');
-    expect(servicio.ventas()[0].metodoPago).toBe('yape');
-    expect(servicio.ventas()[0].pagadaEn).not.toBeNull();
-    expect(servicio.ventas()[0].productos.length).toBe(1);
-    expect(servicio.ordenes()[0].estado).toBe('pagado');
-
-    await servicio.reabrirVenta(venta.id);
-    expect(servicio.ventas()[0].estado).toBe('pendiente');
-    expect(servicio.ventas()[0].metodoPago).toBeNull();
-    expect(servicio.ordenes()[0].estado).toBe('listo');
-    expect(ordenesFirestore.actualizar).toHaveBeenCalledTimes(2);
+describe('TallerDataService: stock de ventas', () => {
+  const creado = new Timestamp(12345, 678000);
+  const origen = { segundos: creado.seconds, nanosegundos: creado.nanoseconds };
+  const linea = (id: string, cantidad: number, productoId = 'repuesto-1'): ProductoVenta => ({
+    id, productoId, nombre: 'Bujía', cantidad, precioUnitario: 10,
   });
 
-  it('permite una venta sin orden', async () => {
-    const servicio = TestBed.inject(TallerDataService);
-    const venta = await servicio.crearVentaDirecta('Luis');
-
-    expect(venta.ordenId).toBeNull();
-    expect(venta.cliente).toBe('Luis');
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [{
+        provide: OrdenesService,
+        useValue: { ordenes: signal([]), cargando: signal(false), error: signal('') },
+      }],
+    });
   });
 
-  it('si Firestore falla al crear, no deja la venta en la lista', async () => {
-    ventasFirestore.guardar.and.rejectWith(new Error('Sin conexión'));
-    const servicio = TestBed.inject(TallerDataService);
+  function transaccionConStock(stock: Record<string, number>, fecha = creado) {
+    const get = jasmine.createSpy('get').and.callFake(async (referencia: DocumentReference) => ({
+      data: () => referencia.id in stock ? { creado: fecha, total: stock[referencia.id] } : undefined,
+    }));
+    const update = jasmine.createSpy('update');
+    return { get, update, transaccion: { get, update } as unknown as Transaction };
+  }
 
-    await expectAsync(servicio.crearVentaDirecta('Luis')).toBeRejectedWithError('Sin conexión');
-    expect(servicio.ventas().length).toBe(0);
+  it('suma líneas del mismo repuesto y descuenta su stock una sola vez', async () => {
+    const servicio = TestBed.inject(TallerDataService);
+    const { get, update, transaccion } = transaccionConStock({ 'repuesto-1': 5 });
+    const pagadas = await servicio['actualizarStock'](transaccion, [linea('a', 2), linea('b', 3)], true, 'operador');
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ id: 'repuesto-1' }), jasmine.objectContaining({ total: 0, actualizadoPor: 'operador' }),
+    );
+    expect(pagadas.map(producto => producto.stockDescontado)).toEqual([origen, origen]);
+  });
+
+  it('no prepara ningún descuento si un repuesto se queda sin existencias', async () => {
+    const servicio = TestBed.inject(TallerDataService);
+    const { update, transaccion } = transaccionConStock({ 'repuesto-1': 2, 'repuesto-2': 0 });
+    const productos = [linea('a', 1), linea('b', 1, 'repuesto-2')];
+
+    await expectAsync(servicio['actualizarStock'](transaccion, productos, true, 'operador'))
+      .toBeRejectedWithError(/solo quedan 0/);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('al reabrir solo devuelve el stock que se descontó en el cobro', async () => {
+    const servicio = TestBed.inject(TallerDataService);
+    const { get, update, transaccion } = transaccionConStock({ 'repuesto-1': 1 });
+    const historica = linea('anterior', 1, 'repuesto-antiguo');
+    const reabiertas = await servicio['actualizarStock'](
+      transaccion, [{ ...linea('a', 2), stockDescontado: origen }, historica], false, 'operador',
+    );
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ id: 'repuesto-1' }), jasmine.objectContaining({ total: 3 }),
+    );
+    expect(reabiertas).toEqual([linea('a', 2), historica]);
+  });
+
+  it('no devuelve unidades a un registro distinto que reutiliza el código', async () => {
+    const servicio = TestBed.inject(TallerDataService);
+    const { update, transaccion } = transaccionConStock({ 'repuesto-1': 0 }, new Timestamp(12346, 0));
+    await expectAsync(servicio['actualizarStock'](
+      transaccion, [{ ...linea('a', 1), stockDescontado: origen }], false, 'operador',
+    )).toBeRejectedWithError(/el registro original de Inventario cambió/);
+    expect(update).not.toHaveBeenCalled();
   });
 });

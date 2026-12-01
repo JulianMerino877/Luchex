@@ -11,6 +11,7 @@ export interface Producto {
   codigo: string;
   nombre: string;
   total: number;
+  precioUnitario: number | null;
   creado: Date | null;
 }
 
@@ -18,6 +19,13 @@ export class CodigoDuplicadoError extends Error {
   constructor() {
     super('Ya existe un producto con este código en el inventario.');
   }
+}
+
+const PRECIO_MAXIMO_CENTIMOS = 99999999;
+
+function precioValido(centimos: unknown): centimos is number {
+  return typeof centimos === 'number' && Number.isInteger(centimos)
+    && centimos >= 0 && centimos <= PRECIO_MAXIMO_CENTIMOS;
 }
 
 export function filtrarProductos(productos: readonly Producto[], busqueda: string): Producto[] {
@@ -65,6 +73,7 @@ export class ProductosService implements OnDestroy {
             nombre: typeof datos['nombre'] === 'string' ? datos['nombre'] : '',
             total: typeof datos['total'] === 'number' && Number.isInteger(datos['total']) && datos['total'] >= 0
               ? datos['total'] : 0,
+            precioUnitario: precioValido(datos['precioCentimos']) ? datos['precioCentimos'] / 100 : null,
             creado: datos['creado'] instanceof Timestamp ? datos['creado'].toDate() : null,
           };
         }));
@@ -77,10 +86,10 @@ export class ProductosService implements OnDestroy {
     );
   }
 
-  async agregar(codigo: string, nombre: string, total: number): Promise<void> {
+  async agregar(codigo: string, nombre: string, total: number, precioUnitario: number): Promise<void> {
     const usuario = this.auth.currentUser;
     if (!usuario) throw new Error('Inicia sesión para agregar productos.');
-    const datos = this.validarDatos(codigo, nombre, total);
+    const datos = this.validarDatos(codigo, nombre, total, precioUnitario);
 
     // El prefijo y la codificación permiten códigos con barras, puntos y otros símbolos.
     // Un ID determinista evita duplicados incluso si dos equipos registran el mismo QR.
@@ -95,23 +104,39 @@ export class ProductosService implements OnDestroy {
     });
   }
 
-  async actualizar(productoId: string, codigo: string, nombre: string, total: number): Promise<void> {
+  async actualizar(original: Producto, codigo: string, nombre: string, total: number, precioUnitario: number): Promise<void> {
     const usuario = this.auth.currentUser;
     if (!usuario) throw new Error('Inicia sesión para editar productos.');
-    const datos = this.validarDatos(codigo, nombre, total);
-    const referenciaActual = doc(this.firestore, 'productos', productoId);
+    const datos = this.validarDatos(codigo, nombre, total, precioUnitario);
+    const referenciaActual = doc(this.firestore, 'productos', original.id);
     const referenciaNueva = doc(this.firestore, 'productos', await this.idParaCodigo(datos.codigo));
 
     await runTransaction(this.firestore, async transaccion => {
       const actual = await transaccion.get(referenciaActual);
       if (!actual.exists()) throw new Error('El producto ya no existe.');
+      const totalActual = actual.data()['total'];
+      if (total !== original.total && totalActual !== original.total) {
+        throw new Error('El stock cambió mientras editabas. Cierra el formulario y vuelve a abrirlo para ajustar el total.');
+      }
+      const precioActual = actual.data()['precioCentimos'];
+      const precioOriginal = original.precioUnitario === null ? undefined : Math.round(original.precioUnitario * 100);
+      const precioParaGuardar = datos.precioCentimos === precioOriginal ? precioActual : datos.precioCentimos;
+      if (!precioValido(precioParaGuardar) || (datos.precioCentimos !== precioOriginal
+        && precioActual !== precioOriginal && precioActual !== datos.precioCentimos)) {
+        throw new Error('El precio cambió mientras editabas. Vuelve a abrir el producto para revisar el nuevo precio.');
+      }
+      const datosActualizados = {
+        ...datos,
+        total: total === original.total ? totalActual : datos.total,
+        precioCentimos: precioParaGuardar,
+      };
       if (referenciaActual.id === referenciaNueva.id) {
-        transaccion.update(referenciaActual, { ...datos, actualizado: serverTimestamp(), actualizadoPor: usuario.uid });
+        transaccion.update(referenciaActual, { ...datosActualizados, actualizado: serverTimestamp(), actualizadoPor: usuario.uid });
         return;
       }
       if ((await transaccion.get(referenciaNueva)).exists()) throw new CodigoDuplicadoError();
       transaccion.set(referenciaNueva, {
-        ...actual.data(), ...datos, actualizado: serverTimestamp(), actualizadoPor: usuario.uid,
+        ...actual.data(), ...datosActualizados, actualizado: serverTimestamp(), actualizadoPor: usuario.uid,
       });
       transaccion.delete(referenciaActual);
     });
@@ -122,14 +147,18 @@ export class ProductosService implements OnDestroy {
     await deleteDoc(doc(this.firestore, 'productos', productoId));
   }
 
-  private validarDatos(codigo: string, nombre: string, total: number): Pick<Producto, 'codigo' | 'nombre' | 'total'> {
+  private validarDatos(codigo: string, nombre: string, total: number, precioUnitario: number) {
     const nombreLimpio = nombre.trim();
     if (!codigo.trim() || codigo.length > 4096) throw new Error('El código debe contener entre 1 y 4096 caracteres.');
     if (nombreLimpio.length > 120) throw new Error('El nombre puede tener hasta 120 caracteres.');
     if (!Number.isInteger(total) || total < 0 || total > 999999) {
       throw new Error('El total del producto debe ser un número entero entre 0 y 999999.');
     }
-    return { codigo, nombre: nombreLimpio, total };
+    const precioCentimos = Math.round(precioUnitario * 100);
+    if (precioUnitario < 0 || !precioValido(precioCentimos) || Math.abs(precioUnitario * 100 - precioCentimos) > 0.000001) {
+      throw new Error('Ingresa un precio unitario entre S/ 0.00 y S/ 999,999.99 con hasta dos decimales.');
+    }
+    return { codigo, nombre: nombreLimpio, total, precioCentimos };
   }
 
   private async idParaCodigo(codigo: string): Promise<string> {

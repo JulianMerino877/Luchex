@@ -1,12 +1,12 @@
-import { DatePipe } from '@angular/common';
+import { CurrencyPipe, DatePipe } from '@angular/common';
 import { Component, computed, ElementRef, inject, OnDestroy, signal, ViewChild } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { filtrarProductos, Producto, ProductosService } from './productos.service';
 import { QrScanner } from './qr-scanner/qr-scanner';
 
 @Component({
   selector: 'app-inventario',
-  imports: [DatePipe, ReactiveFormsModule, QrScanner],
+  imports: [CurrencyPipe, DatePipe, ReactiveFormsModule, QrScanner],
   templateUrl: './inventario.html',
   styleUrl: './inventario.css',
 })
@@ -61,6 +61,9 @@ export class Inventario implements OnDestroy {
     codigo: ['', [Validators.required, Validators.pattern(/\S/), Validators.maxLength(4096)]],
     nombre: ['', [Validators.maxLength(120)]],
     total: [1, [Validators.required, Validators.min(0), Validators.max(999999), Validators.pattern(/^\d+$/)]],
+    precioUnitario: new FormControl<number | null>(null, [
+      Validators.required, Validators.min(0), Validators.max(999999.99), Validators.pattern(/^\d+(\.\d{1,2})?$/),
+    ]),
   });
 
   protected abrir(): void {
@@ -75,7 +78,9 @@ export class Inventario implements OnDestroy {
   }
 
   protected editar(producto: Producto): void {
-    this.form.setValue({ codigo: producto.codigo, nombre: producto.nombre, total: producto.total });
+    this.form.setValue({
+      codigo: producto.codigo, nombre: producto.nombre, total: producto.total, precioUnitario: producto.precioUnitario,
+    });
     this.editando.set(producto);
     this.error.set('');
     this.errorAccion.set('');
@@ -136,17 +141,17 @@ export class Inventario implements OnDestroy {
     if (this.guardando()) return;
     this.error.set('');
     this.form.markAllAsTouched();
-    if (this.form.invalid) return;
+    const { codigo, nombre, total, precioUnitario } = this.form.getRawValue();
+    if (this.form.invalid || precioUnitario === null) return;
     this.escaneando.set(false);
     this.guardando.set(true);
-    const { codigo, nombre, total } = this.form.getRawValue();
     const productoEditado = this.editando();
     this.form.disable();
     try {
       if (productoEditado) {
-        await this.productos.actualizar(productoEditado.id, codigo, nombre, total);
+        await this.productos.actualizar(productoEditado, codigo, nombre, total, precioUnitario);
       } else {
-        await this.productos.agregar(codigo, nombre, total);
+        await this.productos.agregar(codigo, nombre, total, precioUnitario);
       }
       this.guardando.set(false);
       this.cerrar();
