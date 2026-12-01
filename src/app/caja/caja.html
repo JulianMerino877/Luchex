@@ -1,1 +1,325 @@
-<p>El módulo de Caja está funcionando.</p>
+<!-- ================================================================================
+     PANTALLA DE CAJA (mismo diseño que Mecánicos)
+     1. Encabezado con acciones   2. Errores y alertas   3. Resumen del día
+     4. Movimientos del día       5. Historial de cierres   6. Ventanas (formularios)
+     ================================================================================ -->
+<section class="cash" aria-labelledby="cash-title">
+
+  <!-- 1. ENCABEZADO: los botones cambian según el estado de la caja -->
+  <header class="page-header">
+    <div class="page-heading">
+      <span class="eyebrow">CAJA DEL DÍA</span>
+      <h1 id="cash-title">Caja<span>.</span></h1>
+    </div>
+    <div class="header-actions">
+      @if (cajaAbierta()) {
+        <button class="button secondary" type="button" (click)="abrirMovimiento('ingreso')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>Otro ingreso
+        </button>
+        <button class="button secondary" type="button" (click)="abrirMovimiento('salida')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m6-6-6 6-6-6" /></svg>Registrar salida
+        </button>
+        <button class="button primary" type="button" (click)="abrirCierre()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>Contar y cerrar
+        </button>
+      } @else if (!cajaHoy() && !servicio.cargando()) {
+        <button class="button primary" type="button" (click)="abrirApertura()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.5-2" /></svg>Abrir caja
+        </button>
+      }
+    </div>
+  </header>
+
+  <!-- 2. ERRORES Y ALERTAS -->
+  @if (errorAccion() || servicio.error()) {
+    <div class="notice failure" role="alert">
+      <span>{{ errorAccion() || servicio.error() }}</span>
+      @if (errorAccion()) { <button class="icon-button" type="button" aria-label="Cerrar error" (click)="errorAccion.set('')">×</button> }
+    </div>
+  }
+  @if (cajaAtrasada()) {
+    <div class="pay-alert" role="status">
+      <span class="pay-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8v5m0 3.5v.5M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg></span>
+      <div class="pay-text">
+        <strong>La caja del {{ formatearFecha(cajaAbierta()!.fecha) }} sigue abierta</strong>
+        <span>Ciérrala para poder abrir la caja de hoy.</span>
+      </div>
+      <button class="pay-button" type="button" (click)="abrirCierre()">Contar y cerrar</button>
+    </div>
+  }
+
+  @if (servicio.cargando()) {
+    <div class="list-card"><div class="empty-state" role="status"><span class="spinner" aria-hidden="true"></span><h3>Cargando caja…</h3></div></div>
+  } @else if (!cajaActual()) {
+    <!-- Todavía no se abre la caja de hoy -->
+    <div class="list-card">
+      <div class="empty-state">
+        <span class="state-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M3 11h18M7 15h3M8 7V4h8v3" /></svg></span>
+        <h3>La caja de hoy aún no se abre</h3>
+        <p>Abre la caja con el efectivo inicial (sencillo). Las ventas que se cobren hoy se sumarán solas.</p>
+        <button class="button primary" type="button" (click)="abrirApertura()">Abrir caja</button>
+      </div>
+    </div>
+  } @else {
+    @let caja = cajaActual()!;
+
+    <!-- 3. RESUMEN DEL DÍA -->
+    @if (caja.estado === 'cerrada' && caja.cierre) {
+      <!-- Caja de hoy ya cerrada: se muestra la "foto" del cierre -->
+      <div class="closed-banner" role="status">
+        <span class="closed-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg></span>
+        <div><strong>Caja de hoy cerrada</strong><span>Contado {{ caja.cierre.efectivoContado | currency:'PEN':'S/ ':'1.2-2' }} · Esperado {{ caja.cierre.efectivoEsperado | currency:'PEN':'S/ ':'1.2-2' }}</span></div>
+        <span class="result" [attr.data-result]="estadoDe(caja.cierre.diferencia)">{{ textoDiferencia(caja.cierre.diferencia) }}</span>
+        <button class="button secondary" type="button" (click)="verDetalle(caja)">Ver cierre</button>
+      </div>
+    } @else if (resumen(); as r) {
+      <div class="stats">
+        <article><span>Apertura</span><strong>{{ caja.montoApertura | currency:'PEN':'S/ ':'1.2-2' }}</strong><small>{{ caja.abiertaEn ? (caja.abiertaEn | date:'HH:mm') : '' }} · {{ formatearFecha(caja.fecha) }}</small></article>
+        <article class="in"><span>Ingresos</span><strong>+ {{ r.totalIngresos | currency:'PEN':'S/ ':'1.2-2' }}</strong><small>{{ r.cantidadVentas }} {{ r.cantidadVentas === 1 ? 'venta' : 'ventas' }} cobradas</small></article>
+        <article class="out"><span>Salidas</span><strong>− {{ r.totalSalidas | currency:'PEN':'S/ ':'1.2-2' }}</strong><small>Compras, pagos y gastos</small></article>
+        <article class="cash-box"><span>Efectivo en cajón</span><strong>{{ r.efectivoEsperado | currency:'PEN':'S/ ':'1.2-2' }}</strong><small>Lo que debería haber</small></article>
+      </div>
+      <!-- Solo el efectivo va al cajón: Yape y transferencias se muestran aparte -->
+      <p class="methods">
+        <span>Cobrado por forma de pago:</span>
+        <b>Efectivo {{ r.ventas.efectivo + r.otrosIngresos.efectivo | currency:'PEN':'S/ ':'1.2-2' }}</b>
+        <b class="yape">Yape {{ r.ventas.yape + r.otrosIngresos.yape | currency:'PEN':'S/ ':'1.2-2' }}</b>
+        <b class="transfer">Transferencia {{ r.ventas.transferencia + r.otrosIngresos.transferencia | currency:'PEN':'S/ ':'1.2-2' }}</b>
+        <small>Yape y transferencias no entran al cajón.</small>
+      </p>
+    }
+
+    <!-- 4. MOVIMIENTOS DEL DÍA -->
+    <div class="list-card">
+      <!-- Aviso verde flotante (desaparece a los 3 segundos) -->
+      @if (aviso()) {
+        <div class="toast" role="status">{{ aviso() }}</div>
+      }
+      <div class="list-toolbar">
+        <div class="list-heading">
+          <span class="heading-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4V7Zm0 4h16M16 15h1M7 7l2-3h6l2 3" /></svg></span>
+          <div>
+            <h2>Movimientos del {{ formatearFecha(caja.fecha) }}</h2>
+            <div class="chips">
+              <span class="chip">{{ filas().length }} {{ filas().length === 1 ? 'movimiento' : 'movimientos' }}</span>
+              @if (caja.estado === 'abierta') {
+                <span class="chip chip-active"><span class="dot" aria-hidden="true"></span>Caja abierta</span>
+              } @else {
+                <span class="chip chip-closed">Caja cerrada</span>
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Movimientos de la caja del día</caption>
+          <thead><tr><th scope="col">HORA</th><th scope="col">TIPO</th><th scope="col">CONCEPTO</th><th scope="col">FORMA DE PAGO</th><th scope="col">MONTO</th><th scope="col">QUITAR</th></tr></thead>
+          <tbody>
+            @for (fila of filasPagina(); track fila.id) {
+              <tr>
+                <td data-label="Hora" class="date">{{ fila.hora | date:'HH:mm' }}</td>
+                <td data-label="Tipo"><span class="type" [attr.data-type]="fila.tipo">{{ fila.tipo === 'apertura' ? 'Apertura' : fila.tipo === 'venta' ? 'Venta' : fila.tipo === 'ingreso' ? 'Ingreso' : 'Salida' }}</span></td>
+                <td data-label="Concepto"><span class="concept"><strong>{{ fila.detalle }}</strong><small>{{ fila.concepto }}</small></span></td>
+                <td data-label="Pago"><span class="payment" [attr.data-method]="fila.metodo">{{ nombresMetodo[fila.metodo] }}</span></td>
+                <td data-label="Monto"><strong class="money" [class.negative]="fila.tipo === 'salida'">{{ fila.tipo === 'salida' ? '−' : '+' }} {{ fila.monto | currency:'PEN':'S/ ':'1.2-2' }}</strong></td>
+                <td data-label="Quitar">
+                  @if (fila.movimiento && caja.estado === 'abierta') {
+                    <button type="button" class="delete-button" title="Quitar movimiento" [attr.aria-label]="'Quitar ' + fila.detalle" [disabled]="!!quitando()" (click)="quitarMovimiento(fila)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5" /></svg></button>
+                  } @else {
+                    <span class="muted">—</span>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <!-- Pie de la tabla: conteo y flechas ‹ › -->
+      <footer class="table-footer">
+        <span role="status">Mostrando {{ primerResultado() }}{{ ultimoResultado() > primerResultado() ? '–' + ultimoResultado() : '' }} de {{ filas().length }} movimientos</span>
+        <nav class="pagination" aria-label="Paginación de movimientos">
+          <button type="button" aria-label="Página anterior" title="Página anterior" [disabled]="paginaActual() === 1" (click)="cambiarPagina(-1)">‹</button>
+          <span class="current-page" aria-current="page">{{ paginaActual() }}</span>
+          <button type="button" aria-label="Página siguiente" title="Página siguiente" [disabled]="paginaActual() === totalPaginas()" (click)="cambiarPagina(1)">›</button>
+        </nav>
+      </footer>
+    </div>
+  }
+
+  <!-- 5. HISTORIAL DE CIERRES -->
+  @if (!servicio.cargando()) {
+    <div class="list-card history">
+      <div class="list-toolbar">
+        <div class="list-heading">
+          <span class="heading-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg></span>
+          <div>
+            <h2>Historial de cierres</h2>
+            <div class="chips"><span class="chip">{{ historial().length }} {{ historial().length === 1 ? 'día cerrado' : 'días cerrados' }}</span></div>
+          </div>
+        </div>
+      </div>
+      @if (historial().length) {
+        <div class="table-wrap">
+          <table>
+            <caption class="sr-only">Cierres de caja de días anteriores</caption>
+            <thead><tr><th scope="col">FECHA</th><th scope="col">APERTURA</th><th scope="col">ESPERADO</th><th scope="col">CONTADO</th><th scope="col">RESULTADO</th><th scope="col">VER</th></tr></thead>
+            <tbody>
+              @for (cerrada of historialPagina(); track cerrada.id) {
+                <tr>
+                  <td data-label="Fecha"><strong>{{ formatearFecha(cerrada.fecha) }}</strong></td>
+                  <td data-label="Apertura">{{ cerrada.montoApertura | currency:'PEN':'S/ ':'1.2-2' }}</td>
+                  <td data-label="Esperado">{{ cerrada.cierre!.efectivoEsperado | currency:'PEN':'S/ ':'1.2-2' }}</td>
+                  <td data-label="Contado"><strong>{{ cerrada.cierre!.efectivoContado | currency:'PEN':'S/ ':'1.2-2' }}</strong></td>
+                  <td data-label="Resultado"><span class="result" [attr.data-result]="estadoDe(cerrada.cierre!.diferencia)">{{ textoDiferencia(cerrada.cierre!.diferencia) }}</span></td>
+                  <td data-label="Ver"><button type="button" class="edit-button" title="Ver cierre" [attr.aria-label]="'Ver cierre del ' + formatearFecha(cerrada.fecha)" (click)="verDetalle(cerrada)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></svg></button></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <footer class="table-footer">
+          <span>Página {{ paginaHistorialActual() }} de {{ totalPaginasHistorial() }}</span>
+          <nav class="pagination" aria-label="Paginación del historial">
+            <button type="button" aria-label="Página anterior del historial" [disabled]="paginaHistorialActual() === 1" (click)="cambiarPaginaHistorial(-1)">‹</button>
+            <span class="current-page">{{ paginaHistorialActual() }}</span>
+            <button type="button" aria-label="Página siguiente del historial" [disabled]="paginaHistorialActual() === totalPaginasHistorial()" (click)="cambiarPaginaHistorial(1)">›</button>
+          </nav>
+        </footer>
+      } @else {
+        <div class="empty-state small"><p>Aún no hay cierres. Cuando cierres la caja, el día aparecerá aquí.</p></div>
+      }
+    </div>
+  }
+</section>
+
+<!-- 6. VENTANAS: apertura, ingreso/salida, cierre con conteo y detalle de un cierre -->
+<dialog #dialogo class="form-dialog" [class.wide]="dialogoAbierto() === 'cierre' || dialogoAbierto() === 'detalle'" aria-labelledby="dialog-title" (cancel)="cerrarDialogo($event)">
+  @switch (vistaDialogo()) {
+
+    <!-- APERTURA -->
+    @case ('apertura') {
+      <div class="dialog-header">
+        <div><span class="eyebrow">APERTURA · {{ formatearFecha(fechaHoy) }}</span><h2 id="dialog-title">Abrir caja</h2></div>
+        <button class="icon-button close-dialog" type="button" aria-label="Cerrar" [disabled]="guardando()" (click)="cerrarDialogo()">×</button>
+      </div>
+      <form [formGroup]="formApertura" (ngSubmit)="guardarApertura()" novalidate>
+        <div class="field">
+          <label for="cash-open">Efectivo inicial en el cajón <span class="required">*</span></label>
+          <span class="price-input"><span>S/</span><input id="cash-open" type="number" formControlName="monto" min="0" step="0.01" inputmode="decimal" [attr.aria-invalid]="formApertura.controls.monto.touched && formApertura.controls.monto.invalid" /></span>
+          <small class="hint">El sencillo con el que empiezas el día. Puede ser 0.</small>
+          @if (formApertura.controls.monto.touched && formApertura.controls.monto.invalid) { <small class="field-error" role="alert">Ingresa un monto de 0 o más, con máximo 2 decimales.</small> }
+        </div>
+        @if (error()) { <p class="notice failure" role="alert">{{ error() }}</p> }
+        <div class="dialog-actions">
+          <button class="button secondary" type="button" [disabled]="guardando()" (click)="cerrarDialogo()">Cancelar</button>
+          <button class="button primary" type="submit" [disabled]="guardando()">{{ guardando() ? 'Abriendo…' : 'Abrir caja' }}</button>
+        </div>
+      </form>
+    }
+
+    <!-- OTRO INGRESO / SALIDA -->
+    @case ('movimiento') {
+      <div class="dialog-header">
+        <div><span class="eyebrow">{{ dialogoAbierto() === 'salida' ? 'SALE DINERO' : 'ENTRA DINERO' }}</span><h2 id="dialog-title">{{ dialogoAbierto() === 'salida' ? 'Registrar salida' : 'Otro ingreso' }}</h2></div>
+        <button class="icon-button close-dialog" type="button" aria-label="Cerrar" [disabled]="guardando()" (click)="cerrarDialogo()">×</button>
+      </div>
+      <form [formGroup]="formMovimiento" (ngSubmit)="guardarMovimiento()" novalidate>
+        <div class="field-row">
+          <div class="field">
+            <label for="mov-category">Categoría <span class="required">*</span></label>
+            <select id="mov-category" formControlName="categoria" [attr.aria-invalid]="formMovimiento.controls.categoria.touched && formMovimiento.controls.categoria.invalid">
+              <option value="" disabled>Elige una categoría</option>
+              @for (categoria of categorias(); track categoria) { <option [value]="categoria">{{ categoria }}</option> }
+            </select>
+            @if (formMovimiento.controls.categoria.touched && formMovimiento.controls.categoria.invalid) { <small class="field-error" role="alert">Elige una categoría.</small> }
+          </div>
+          <div class="field">
+            <label for="mov-method">Forma de pago <span class="required">*</span></label>
+            <select id="mov-method" formControlName="metodo">
+              <option value="efectivo">Efectivo</option>
+              <option value="yape">Yape</option>
+              <option value="transferencia">Transferencia</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="mov-description">Descripción <span class="required">*</span></label>
+          <input id="mov-description" type="text" formControlName="descripcion" maxlength="120" autocomplete="off" [placeholder]="dialogoAbierto() === 'salida' ? 'Ej. Pastillas de freno para la moto de Juan' : 'Ej. Sencillo traído del banco'" [attr.aria-invalid]="formMovimiento.controls.descripcion.touched && formMovimiento.controls.descripcion.invalid" />
+          @if (formMovimiento.controls.descripcion.touched && formMovimiento.controls.descripcion.invalid) { <small class="field-error" role="alert">Escribe entre 3 y 120 caracteres.</small> }
+        </div>
+        <div class="field">
+          <label for="mov-amount">Monto <span class="required">*</span></label>
+          <span class="price-input"><span>S/</span><input id="mov-amount" type="number" formControlName="monto" min="0.01" step="0.01" inputmode="decimal" [attr.aria-invalid]="formMovimiento.controls.monto.touched && formMovimiento.controls.monto.invalid" /></span>
+          @if (dialogoAbierto() === 'salida' && resumen(); as r) { <small class="hint">Efectivo disponible en el cajón: {{ r.efectivoEsperado | currency:'PEN':'S/ ':'1.2-2' }}</small> }
+          @if (formMovimiento.controls.monto.touched && formMovimiento.controls.monto.invalid) { <small class="field-error" role="alert">Ingresa un monto mayor a 0, con máximo 2 decimales.</small> }
+        </div>
+        @if (error()) { <p class="notice failure" role="alert">{{ error() }}</p> }
+        <div class="dialog-actions">
+          <button class="button secondary" type="button" [disabled]="guardando()" (click)="cerrarDialogo()">Cancelar</button>
+          <button class="button primary" type="submit" [disabled]="guardando()">{{ guardando() ? 'Guardando…' : dialogoAbierto() === 'salida' ? 'Registrar salida' : 'Registrar ingreso' }}</button>
+        </div>
+      </form>
+    }
+
+    <!-- CONTEO FINAL Y CIERRE -->
+    @case ('cierre') {
+      <div class="dialog-header">
+        <div><span class="eyebrow">CIERRE · {{ cajaAbierta() ? formatearFecha(cajaAbierta()!.fecha) : '' }}</span><h2 id="dialog-title">Contar y cerrar caja</h2></div>
+        <button class="icon-button close-dialog" type="button" aria-label="Cerrar" [disabled]="guardando()" (click)="cerrarDialogo()">×</button>
+      </div>
+      <p class="dialog-description">Escribe cuántos billetes y monedas hay en el cajón. El total se suma solo.</p>
+      <div class="count-grid">
+        @for (valor of denominaciones; track valor) {
+          <label class="count-item" [class.coin]="valor < 10">
+            <span>{{ etiquetaDenominacion(valor) }}</span>
+            <input type="number" min="0" max="9999" step="1" inputmode="numeric" placeholder="0" [attr.aria-label]="'Cantidad de ' + etiquetaDenominacion(valor)" [value]="conteo()[valor.toString()] || ''" (input)="contar(valor, $any($event.target).value)" />
+          </label>
+        }
+      </div>
+      <div class="count-summary" [attr.data-result]="estadoConteo()">
+        <p><span>Efectivo esperado</span><strong>{{ resumen()?.efectivoEsperado ?? 0 | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+        <p><span>Efectivo contado</span><strong>{{ contado() | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+        <p class="total"><span>Resultado</span><strong>{{ textoDiferencia(diferencia()) }}</strong></p>
+      </div>
+      <div class="field">
+        <label for="cash-note">Observación @if (estadoConteo() !== 'cuadra') { <span class="required">*</span> } @else { <span class="optional">Opcional</span> }</label>
+        <textarea id="cash-note" rows="2" maxlength="300" placeholder="Ej. Faltan S/ 2 porque se dio vuelto de más" [value]="observacion()" (input)="observacion.set($any($event.target).value)"></textarea>
+      </div>
+      @if (error()) { <p class="notice failure" role="alert">{{ error() }}</p> }
+      <div class="dialog-actions">
+        <button class="button secondary" type="button" [disabled]="guardando()" (click)="cerrarDialogo()">Cancelar</button>
+        <button class="button primary" type="button" [disabled]="guardando()" (click)="guardarCierre()">{{ guardando() ? 'Cerrando…' : 'Cerrar caja' }}</button>
+      </div>
+    }
+
+    <!-- DETALLE DE UN CIERRE (solo lectura) -->
+    @case ('detalle') {
+      @if (cajaDetalle(); as detalle) {
+        @if (detalle.cierre; as c) {
+          <div class="dialog-header">
+            <div><span class="eyebrow">CIERRE · {{ formatearFecha(detalle.fecha) }}</span><h2 id="dialog-title">Resumen del día</h2></div>
+            <button class="icon-button close-dialog" type="button" aria-label="Cerrar" (click)="cerrarDialogo()">×</button>
+          </div>
+          <div class="detail-grid">
+            <p><span>Apertura</span><strong>{{ detalle.montoApertura | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+            <p><span>Ventas cobradas</span><strong>{{ c.cantidadVentas }}</strong></p>
+            <p><span>Ventas en efectivo</span><strong>{{ c.ventas.efectivo | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+            <p><span>Ventas por Yape</span><strong>{{ c.ventas.yape | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+            <p><span>Ventas por transferencia</span><strong>{{ c.ventas.transferencia | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+            <p><span>Otros ingresos (efectivo)</span><strong>{{ c.otrosIngresos.efectivo | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+            <p><span>Salidas (efectivo)</span><strong>− {{ c.salidas.efectivo | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+            <p><span>Efectivo esperado</span><strong>{{ c.efectivoEsperado | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+            <p><span>Efectivo contado</span><strong>{{ c.efectivoContado | currency:'PEN':'S/ ':'1.2-2' }}</strong></p>
+            <p class="total"><span>Resultado</span><strong class="result" [attr.data-result]="estadoDe(c.diferencia)">{{ textoDiferencia(c.diferencia) }}</strong></p>
+          </div>
+          @if (c.observacion) { <p class="note"><strong>Observación:</strong> {{ c.observacion }}</p> }
+          <div class="dialog-actions">
+            <button class="button primary" type="button" (click)="cerrarDialogo()">Entendido</button>
+          </div>
+        }
+      }
+    }
+  }
+</dialog>

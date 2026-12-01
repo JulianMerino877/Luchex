@@ -106,17 +106,22 @@ export class Ventas implements OnDestroy {
     this.errorAccion.set('');
   }
 
-  protected crearVentaDirecta(): void {
+  /** Crea una venta sin orden y abre su ventana para agregar productos. */
+  protected async crearVentaDirecta(): Promise<void> {
     const cliente = this.clienteNuevo().trim();
     if (!cliente) {
       this.mostrarError('Ingresa el nombre del cliente para crear la venta.');
       return;
     }
-    const venta = this.data.crearVentaDirecta(cliente);
-    this.seleccionadaId.set(venta.id);
-    this.clienteNuevo.set('');
-    this.creandoVenta.set(false);
-    this.mostrarAviso('Venta directa creada. Agrega los productos que comprará el cliente.');
+    try {
+      const venta = await this.data.crearVentaDirecta(cliente);
+      this.seleccionadaId.set(venta.id);
+      this.clienteNuevo.set('');
+      this.creandoVenta.set(false);
+      this.mostrarAviso('Venta directa creada. Agrega los productos que comprará el cliente.');
+    } catch (error) {
+      this.mostrarError(error instanceof Error ? error.message : 'No se pudo crear la venta.');
+    }
   }
 
   protected agregarProducto(): void {
@@ -141,12 +146,31 @@ export class Ventas implements OnDestroy {
     this.data.quitarProducto(venta.id, productoId);
   }
 
-  protected guardarCambios(): void {
+  /** Botón "Guardar": sube a Firestore los productos y la forma de pago elegida. */
+  protected async guardarCambios(): Promise<void> {
     const venta = this.ventaSeleccionada();
     if (!venta) return;
     if (venta.estado === 'pendiente') this.data.actualizarMetodoPago(venta.id, this.metodoPago());
-    this.mostrarAviso('Cambios de la venta guardados correctamente.');
+    try {
+      await this.data.guardarVenta(venta.id);
+      this.mostrarAviso('Cambios de la venta guardados correctamente.');
+      this.seleccionadaId.set('');
+    } catch (error) {
+      this.mostrarError(error instanceof Error ? error.message : 'No se pudieron guardar los cambios.');
+    }
+  }
+
+  /** Cerrar la ventana (× o clic afuera): si hay cambios sin guardar, se guardan solos. */
+  protected async cerrarDetalle(): Promise<void> {
+    const id = this.seleccionadaId();
     this.seleccionadaId.set('');
+    if (!id || !this.data.tieneCambios(id)) return;
+    try {
+      await this.data.guardarVenta(id);
+      this.mostrarAviso('Cambios de la venta guardados correctamente.');
+    } catch (error) {
+      this.mostrarError(error instanceof Error ? error.message : 'No se pudieron guardar los cambios.');
+    }
   }
 
   protected async marcarComoPagado(): Promise<void> {

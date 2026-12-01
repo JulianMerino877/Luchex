@@ -43,7 +43,7 @@ describe('Panel navigation', () => {
       ['inventario', 'Inventario', 'CONTROL DE PRODUCTOS'],
       ['ordenes', 'Órdenes', 'Órdenes de trabajo'],
       ['ventas', 'Ventas', 'Registro de Ventas'],
-      ['caja', 'Caja', 'El módulo de Caja está funcionando.'],
+      ['caja', 'Caja', 'CAJA DEL DÍA'],
       ['mecanicos', 'Mecánicos', 'EQUIPO DEL TALLER'],
       ['reportes', 'Reportes', 'El módulo de Reportes está funcionando.'],
     ]) {

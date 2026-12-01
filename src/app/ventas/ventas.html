@@ -96,11 +96,11 @@
 
   @if (seleccionadaId()) {
     @if (ventaSeleccionada(); as venta) {
-      <div class="detail-backdrop" (click)="seleccionadaId.set('')">
+      <div class="detail-backdrop" (click)="cerrarDetalle()">
       <section class="sale-detail" aria-labelledby="detail-title" (click)="$event.stopPropagation()">
         <header class="detail-header">
           <div><span>{{ venta.ordenId ? 'VENTA VINCULADA A ORDEN' : 'VENTA DIRECTA' }}</span><h2 id="detail-title">Gestionar venta</h2><p>{{ venta.folio }} · {{ venta.fecha | date:'dd/MM/yyyy HH:mm' }}</p></div>
-          <button class="close-detail" type="button" aria-label="Cerrar detalle" (click)="seleccionadaId.set('')">×</button>
+          <button class="close-detail" type="button" aria-label="Cerrar detalle" (click)="cerrarDetalle()">×</button>
         </header>
 
         <div class="detail-body">
